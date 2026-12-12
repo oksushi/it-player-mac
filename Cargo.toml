@@ -1,0 +1,15 @@
+[package]
+name = "it-player-mac"
+version = "0.1.1"
+edition = "2024"
+publish = false
+license = "BSD-3-Clause"
+
+[dependencies]
+font8x8 = "0.3"
+cpal = "0.16"
+rtrb = "0.3"
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+
+[build-dependencies]
+cc = "1"

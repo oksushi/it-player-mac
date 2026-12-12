@@ -1,0 +1,13 @@
+/target/
+.DS_Store
+*.app/
+*.zip
+*.[iI][tT]
+*.s3m
+*.xm
+*.mod
+*.wav
+*.mp3
+*.mp4
+*.csv
+.env*
