@@ -63,6 +63,12 @@ For an offline mixer check, run `cargo run --locked -- --check <file.it>`
 with a song that starts audibly. The check renders a short passage,
 mutes all channels, and verifies that sound returns.
 
+## Contributing
+
+[Report a bug or suggest a feature](https://github.com/oksushi/it-player-mac/issues/new/choose)
+or [send a pull request](CONTRIBUTING.md). For security concerns, use
+[private reporting](SECURITY.md).
+
 ## Credits and licenses
 
 Based on Jeffrey Lim's [Impulse Tracker](https://github.com/jthlim/impulse-tracker)

@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a crash, playback difference or display problem.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a suspected security issue, [report it privately](https://github.com/oksushi/it-player-mac/security/advisories/new).
+        Keep private music, full file paths and personal information out of public reports.
+  - type: input
+    id: environment
+    attributes:
+      label: Mac and player version
+      description: Include your macOS version, processor and app version or commit.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Try the bundled Low Orbit demo. For a playback issue, include the order, pattern and row if known.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect, and what happened instead?
+    validations:
+      required: true
