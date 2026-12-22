@@ -76,7 +76,7 @@ fn part(c: Cell, g: usize) -> (String, usize) {
 }
 
 impl Screen {
-    fn form(&mut self, x: usize, gap: usize, all: &[Field], b: &[u8], form: &Form) {
+    pub fn form(&mut self, x: usize, gap: usize, all: &[Field], b: &[u8], form: &Form) {
         for (i, f) in all.iter().enumerate() {
             let on = form.focus == Some(i);
             self.text(x, f.y, if on { 4 } else { 0 }, f.label);
@@ -281,6 +281,9 @@ impl Screen {
         if let Some(c) = a.chop.as_ref().filter(|c| c.fits(a)) {
             return self.chop(a, c);
         }
+        if a.synth.open {
+            return self.synth(a);
+        }
         self.names(a, true);
         let head = a.head();
         self.form(33, 18, SAMPLE, &head, &a.form);
@@ -324,6 +327,9 @@ impl Screen {
     }
 
     pub fn instruments(&mut self, a: &App) {
+        if a.synth.open {
+            return self.synth(a);
+        }
         self.names(a, false);
         for (i, t) in ["General", "Volume", "Panning", "Pitch"].iter().enumerate() {
             self.text(33 + i * 10, 10, if a.tab == i { 4 } else { 0 }, t)

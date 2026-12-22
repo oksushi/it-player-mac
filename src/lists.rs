@@ -363,6 +363,9 @@ impl App {
         if self.chop_ok() {
             return self.chop_key(k);
         }
+        if self.synth.open {
+            return self.synth_key(k);
+        }
         let i = self.sample;
         if k.alt() && k.lower() != 0 && self.sample_command(k) {
             return;
@@ -452,6 +455,7 @@ impl App {
                 }
             }
             b'k' => self.start_chop(),
+            b'y' => self.start_synth(),
             b'g' => self.on_sample(|s| {
                 s.reverse();
                 true
@@ -582,6 +586,58 @@ impl App {
         self.instrument = i;
         self.say(format!("Created instrument {:02}.", i + 1));
     }
+    /// Put new samples in empty slots and, when the song uses instruments, lay
+    /// them out in an empty one with `fill`. It is one change with `more`,
+    /// which also gets the instrument's number.
+    pub fn place(
+        &mut self,
+        made: Vec<Sample>,
+        what: &str,
+        fill: impl FnOnce(&mut [u8; 554], &[usize]),
+        more: impl FnOnce(&mut Song, &[usize], u8),
+    ) -> Option<Vec<usize>> {
+        let count = made.len();
+        let free: Vec<usize> = (0..99)
+            .filter(|&i| {
+                self.song
+                    .samples
+                    .get(i)
+                    .is_none_or(|s| !s.has_data() && self.song.sample_name(i + 1).is_empty())
+            })
+            .take(count)
+            .collect();
+        if free.len() < count {
+            self.say(format!(
+                "{count} {what} need {count} empty sample slots, but only {} are left.",
+                free.len()
+            ));
+            return None;
+        }
+        let instruments = self.song.instrument_mode();
+        let blank = blank_instrument();
+        let instrument =
+            (0..99).find(|&i| self.song.instruments.get(i).is_none_or(|v| *v == blank));
+        if instruments && instrument.is_none() {
+            self.say("All 99 instruments are in use.");
+            return None;
+        }
+        let at = instrument.unwrap_or(0);
+        self.edit(0, |song| {
+            for (s, &i) in made.into_iter().zip(&free) {
+                *song.sample_mut(i) = s
+            }
+            if instruments {
+                let v = song.instrument_mut(at);
+                *v = *blank;
+                fill(v, &free);
+            }
+            more(song, &free, at as u8 + 1)
+        });
+        if instruments {
+            self.instrument = at
+        }
+        Some(free)
+    }
     pub fn enable_instruments(&mut self, fill: bool) {
         self.edit(0, |s| {
             let flags = s.flags() | 4;
@@ -602,6 +658,9 @@ impl App {
         [INSTRUMENT, fields::VOLUME_ENV, PAN_ENV, PITCH_ENV][self.tab]
     }
     pub fn instruments_key(&mut self, k: &Key) {
+        if self.synth.open {
+            return self.synth_key(k);
+        }
         let i = self.instrument;
         if k.alt() && !self.lower && self.instrument_command(k) {
             return;
@@ -676,6 +735,7 @@ impl App {
                     self.request = Some(Request::SaveInstrument(name + ".iti"))
                 }
             }
+            b'y' => self.start_synth(),
             b'p' => self.number("Copy settings from instrument", "1", Ask::CopyInstrument),
             b'r' => self.number("Use another instrument in its place", "1", Ask::Replace),
             b's' => self.number(
@@ -1109,6 +1169,9 @@ impl App {
     pub fn list_click(&mut self, px: usize, py: usize, double: bool) {
         if self.view == View::Samples && self.chop_ok() {
             return self.chop_click(px, py, double);
+        }
+        if self.synth.open && matches!(self.view, View::Samples | View::Instruments) {
+            return self.synth_click(px, py);
         }
         let (x, y) = (px / 8, py / 8);
         let row = y.wrapping_sub(TOP);

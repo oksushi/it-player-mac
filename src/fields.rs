@@ -154,6 +154,83 @@ pub const MIDI: &[Field] = &[
     f("Follow start/stop", 15, 3, 1, Kind::Flag(1)),
 ];
 
+const OCTAVES: Kind = Choice(&["32'", "16'", "8'", "4'", "2'"]);
+/// A synthesizer patch. The layout is in `synth::at`.
+pub const SYNTH: &[Field] = &[
+    f("Name", 12, 0, 26, Text),
+    f(
+        "Oscillator 1",
+        13,
+        26,
+        1,
+        Choice(&[
+            "Triangle",
+            "Saw-triangle",
+            "Sawtooth",
+            "Square",
+            "Wide pulse",
+            "Narrow pulse",
+        ]),
+    ),
+    f("  Range", 14, 27, 1, OCTAVES),
+    f("  Level", 15, 30, 1, Num(0, 100)),
+    f(
+        "Oscillator 2",
+        16,
+        31,
+        1,
+        Choice(&[
+            "Triangle",
+            "Saw-triangle",
+            "Sawtooth",
+            "Square",
+            "Wide pulse",
+            "Narrow pulse",
+        ]),
+    ),
+    f("  Range", 17, 32, 1, OCTAVES),
+    f("  Semitones", 18, 33, 1, Signed(-12, 12)),
+    f("  Cents", 19, 34, 1, Signed(-50, 50)),
+    f("  Level", 20, 35, 1, Num(0, 100)),
+    f(
+        "Oscillator 3",
+        21,
+        36,
+        1,
+        Choice(&[
+            "Triangle",
+            "Reverse saw",
+            "Sawtooth",
+            "Square",
+            "Wide pulse",
+            "Narrow pulse",
+        ]),
+    ),
+    f("  Range", 22, 37, 1, OCTAVES),
+    f("  Semitones", 23, 38, 1, Signed(-12, 12)),
+    f("  Cents", 24, 39, 1, Signed(-50, 50)),
+    f("  Level", 25, 40, 1, Num(0, 100)),
+    f("Noise level", 26, 41, 1, Num(0, 100)),
+    f("Filter cutoff", 28, 42, 1, Num(0, 100)),
+    f("  Emphasis", 29, 43, 1, Num(0, 100)),
+    f("  Contour amount", 30, 44, 1, Num(0, 100)),
+    f(
+        "  Keyboard",
+        31,
+        45,
+        1,
+        Choice(&["Off", "One third", "Two thirds", "Full"]),
+    ),
+    f("  Attack ms", 32, 46, 2, Num(1, 3000)),
+    f("  Decay ms", 33, 48, 2, Num(10, 3000)),
+    f("  Sustain", 34, 50, 1, Num(0, 100)),
+    f("Loudness attack ms", 36, 51, 2, Num(1, 3000)),
+    f("  Decay ms", 37, 53, 2, Num(10, 3000)),
+    f("  Sustain", 38, 55, 1, Num(0, 100)),
+    f("  Release", 39, 56, 1, Choice(&["Short", "As the decay"])),
+    f("Pitch sweep", 41, 57, 1, Signed(-48, 48)),
+];
+
 const NOTES: [&str; 12] = [
     "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-",
 ];
@@ -453,6 +530,7 @@ mod tests {
             (PAN_ENV, 554),
             (PITCH_ENV, 554),
             (MIDI, 8),
+            (SYNTH, 60),
         ] {
             for f in fields {
                 assert!(f.at + f.size <= size && f.y < 47, "{}", f.label);

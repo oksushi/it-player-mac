@@ -264,6 +264,12 @@ fn orders(song: &Song) -> [u8; 256] {
 fn send_pattern(index: usize, rows: &[Row]) -> Vec<u8> {
     message(6, &[&[index as u8, rows.len() as u8], &pack(rows)])
 }
+fn loan(s: &crate::sample::Sample, instrument: &crate::song::Instrument) -> [Vec<u8>; 2] {
+    [
+        message(7, &[&[99], &s.head, &s.engine_data()]),
+        message(8, &[&[99], &instrument[..]]),
+    ]
+}
 /// Only what differs between two versions of a song.
 fn difference(old: &Song, new: &Song) -> Vec<Vec<u8>> {
     let mut out = vec![];
@@ -401,6 +407,12 @@ impl Player {
             volume: 255,
             sample: true,
         });
+    }
+    /// Put a sound in the unused last slots, to be played as number 100.
+    pub fn lend(&self, s: &crate::sample::Sample, instrument: &crate::song::Instrument) {
+        for m in loan(s, instrument) {
+            let _ = self.tx.send(m);
+        }
     }
     pub fn sync(&self, old: &Song, new: &Song) {
         for m in difference(old, new) {
@@ -770,6 +782,73 @@ mod tests {
         }));
         let (_, _, events) = renders(&mut e, 4);
         assert!(events.iter().any(|e| e.kind == OFF && e.midi == 5));
+
+        // Synthesized sounds, in tune at the edges of each octave's sample.
+        let mut patch = crate::synth::preset(2);
+        // Leave one oscillator, so that the pitch is clear.
+        (patch[35], patch[40]) = (0, 0);
+        let listen = |e: &mut Engine, n: usize| -> Vec<f64> {
+            let mut state = Status::zeroed();
+            let mut pcm = [0i16; 2048];
+            let mut out = vec![];
+            for _ in 0..n {
+                e.render(&mut pcm, &mut state);
+                e.events();
+                out.extend(pcm.iter().step_by(2).map(|&v| v as f64));
+            }
+            out
+        };
+        let loud = |v: &[f64]| v.iter().fold(0f64, |m, x| m.max(x.abs()));
+        for (key, sample) in [
+            (36, false),
+            (41, false),
+            (42, false),
+            (65, false),
+            (66, false),
+            (83, false),
+            (60, true),
+        ] {
+            let root = crate::synth::ROOTS[crate::synth::zone(key)];
+            let made = crate::synth::sample(&patch, root);
+            for m in loan(&made, &crate::synth::trial(&patch, 120)) {
+                let (tag, body) = receive(&mut &m[..]).unwrap();
+                e.apply(&mut parse(tag, body).unwrap());
+            }
+            let trial = Note {
+                note: key,
+                number: 100,
+                sample,
+                ..note
+            };
+            e.apply(&mut Change::Note(trial));
+            listen(&mut e, 5);
+            let v = listen(&mut e, 20);
+            let hz = 440. * 2f64.powf((key as f64 - 69.) / 12.);
+            let power = |hz: f64| {
+                let (mut a, mut b) = (0., 0.);
+                for (i, x) in v.iter().enumerate() {
+                    let w = (std::f64::consts::PI * i as f64 / v.len() as f64).sin();
+                    let t = std::f64::consts::TAU * hz * i as f64 / 48000.;
+                    a += x * w * t.cos();
+                    b += x * w * t.sin();
+                }
+                f64::hypot(a, b)
+            };
+            // Stronger than a sixth of a tone to either side
+            let off = 2f64.powf(1. / 36.);
+            assert!(loud(&v) > 500., "key {key} is silent");
+            assert!(
+                power(hz) > power(hz * off) && power(hz) > power(hz / off),
+                "key {key} is out of tune"
+            );
+            // The end that the app sends, then a second for the release
+            e.apply(&mut Change::Note(Note {
+                note: if sample { 254 } else { 255 },
+                ..trial
+            }));
+            listen(&mut e, 50);
+            assert_eq!(loud(&listen(&mut e, 2)), 0., "key {key} goes on");
+        }
 
         // An order list without patterns must stop rather than hang.
         edit(&mut e, &mut song, |s| s.orders = vec![254, 254]);

@@ -222,7 +222,7 @@ dependencies = [
 
 [[package]]
 name = "it-player-mac"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "bytemuck",
  "cc",

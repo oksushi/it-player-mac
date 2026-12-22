@@ -29,6 +29,15 @@ and limit `it_d_rm.c` to IT loading. The standalone
 player, upstream audio backends, S3M loader and MMCMP decompressor are
 omitted. This project supplies its own audio bridge.
 
+## Synthesizer
+
+`src/synth.rs` is new code. Its component values were read from the schematics
+in Moog Music's Minimoog Model D service manual, and its filter follows the
+equations in S. D'Angelo and V. Välimäki, "Generalized Moog Ladder Filter:
+Part I", IEEE/ACM TASLP 22(12), 2014. Neither document is included here.
+Minimoog and Moog are trademarks of their owner, which has no connection with
+this project.
+
 ## Building from source
 
 Cargo resolves the Rust dependencies pinned in Cargo.lock. The project

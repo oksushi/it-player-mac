@@ -14,6 +14,8 @@ mod player;
 mod sample;
 mod screen;
 mod song;
+mod synth;
+mod synth_screen;
 #[cfg(test)]
 mod tests;
 mod views;

@@ -60,6 +60,15 @@ slices, and double-clicking the waveform adds a cut that you can drag. Then
 that plays the loop in time with the song. When the song uses instruments, the
 slices are also laid out on the keys of a new one, from C-5 up.
 
+To make a sound from nothing, press **Alt-Y** in the sample or instrument
+list. This opens a synthesizer modelled on the Minimoog Model D: three
+oscillators and noise through its ladder filter. Pick a preset with the
+arrows, play it on the note keys, and press **Tab** to change its settings.
+**Alt-Y** again turns it into an instrument with a sample for each octave, or
+into one sample when the song has no instruments. The result is ordinary .IT
+data, so it plays in any tracker. The synthesizer's settings are not saved
+with the song.
+
 Press **Return** in the sample or instrument list to load WAV, AIFF, ITS
 and ITI files, or to look inside another .IT file and take a sound from it.
 
