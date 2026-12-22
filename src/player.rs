@@ -462,6 +462,8 @@ pub fn worker(silent: bool) -> Result<(), Box<dyn std::error::Error>> {
         config.sample_rate.0 = 48000;
     }
     let rate = config.sample_rate.0;
+    // Before any C code sees the song
+    crate::sandbox::enter()?;
     let mut engine = match Engine::start(&song, rate, mask) {
         Ok(v) => v,
         Err(e) => {

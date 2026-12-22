@@ -12,6 +12,7 @@ mod motion;
 mod pattern;
 mod player;
 mod sample;
+mod sandbox;
 mod screen;
 mod song;
 mod synth;
@@ -53,6 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some("--check" | "--probe") => {
             let song = Song::read(Path::new(&args.next().ok_or("Missing file")?))?;
             if mode == Some("--check") {
+                sandbox::enter()?;
                 player::check(song)?
             } else {
                 let mut p = player::Player::open(&song, song.muted(), true, None)?;

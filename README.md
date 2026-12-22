@@ -31,7 +31,7 @@ to play *Low Orbit*. The build synthesizes its audio and writes the notes
 from [demo/mod.rs](demo/mod.rs). After you load your own music, the app
 reopens the last song on launch.
 
-Use **Command-O** to choose a trusted .IT file in Finder or drop a file
+Use **Command-O** to choose an .IT file in Finder or drop a file
 or folder on the window. Press **F9** for the built-in browser. Start
 typing a filename, press **Return** to load, then **F5** to play. On a
 Mac keyboard you may need to hold **fn** for the function keys.
@@ -127,8 +127,10 @@ the window and keyboard. A separate process runs the it2play SB16 MMX
 mixer with Core Audio. On macOS 14 and later a display link drives
 animation. Earlier systems use a timer.
 
-Use trusted modules only. The native replay code runs with the user's
-permissions and the worker process has no security sandbox. The player
+The native replay code runs in a separate process that cannot use the
+network, write files, start programs or read your home folder. This limits
+what a harmful module could do, but it is not a guarantee, so prefer sources
+you trust. The player
 accepts classic IMPM files up to 64 MiB and limits decoded samples to
 128 MiB. It can repair some invalid sample loops or offsets in memory.
 Missing samples may play as silence.

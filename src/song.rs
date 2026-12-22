@@ -1,7 +1,12 @@
 // ITTECH.TXT: all offsets are little-endian, relative to the start of the file.
 // Headers stay as raw bytes so that editing one field keeps everything else.
 use crate::sample::{self, Pcm, Sample};
-use std::{fs::File, io::Read, path::Path, sync::Arc};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub const DEMO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/DEMO.IT"));
 pub const LIMIT: usize = 64 * 1024 * 1024;
@@ -678,12 +683,16 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-/// Replace a file without ever leaving a half-written one in its place.
-pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+/// A hidden name beside a file, for writing its new contents.
+pub fn temporary(path: &Path, process: u32) -> PathBuf {
     let mut name = std::ffi::OsString::from(".");
     name.push(path.file_name().unwrap_or_default());
-    name.push(format!(".{}.tmp", std::process::id()));
-    let temporary = path.with_file_name(name);
+    name.push(format!(".{process}.tmp"));
+    path.with_file_name(name)
+}
+/// Replace a file without ever leaving a half-written one in its place.
+pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let temporary = temporary(path, std::process::id());
     let result = std::fs::write(&temporary, data).and_then(|_| std::fs::rename(&temporary, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&temporary);
