@@ -40,7 +40,8 @@ pub struct Status {
     pub serial: u16,
     pub global: u16,
     pub instruments: [u16; 64],
-    unused: u16,
+    /// The song has come back to a place it already played.
+    pub repeated: u16,
     pub channel: [Channel; 64],
 }
 const _: () = assert!(size_of::<Status>() == 408);
@@ -137,6 +138,23 @@ enum Change {
     Pattern(u8, u16, Vec<u8>),
     Sample(u8, Vec<u8>, Vec<u8>),
     Instrument(u8, Vec<u8>),
+    /// Fade to silence over this many milliseconds, until the next play.
+    Fade(u32),
+}
+/// The level of a fade, one frame at a time
+#[derive(Default)]
+struct Fade {
+    left: u32,
+    total: u32,
+}
+impl Fade {
+    fn next(&mut self) -> f32 {
+        if self.total == 0 {
+            return 1.;
+        }
+        self.left = self.left.saturating_sub(1);
+        self.left as f32 / self.total as f32
+    }
 }
 impl Engine {
     pub fn start(song: &Song, rate: u32, mask: u64) -> Result<Self, &'static str> {
@@ -156,6 +174,8 @@ impl Engine {
         unsafe {
             match change {
                 Change::Mask(m) => self.mask = *m,
+                // The output does this, after the engine.
+                Change::Fade(_) => {}
                 Change::Play([mode, order, pattern, row, serial]) => {
                     it_play(*mode as i32, *order, *pattern, *row, *serial)
                 }
@@ -252,6 +272,7 @@ fn parse(tag: u8, b: Vec<u8>) -> Option<Change> {
             Change::Sample(b[0], b[1..81].to_vec(), b[81..].to_vec())
         }
         8 if b.len() == 555 && b[0] < 100 => Change::Instrument(b[0], b[1..].to_vec()),
+        9 => Change::Fade(u32::from_ne_bytes(b.try_into().ok()?)),
         _ => return None,
     })
 }
@@ -389,6 +410,11 @@ impl Player {
         ];
         let _ = self.tx.send(message(1, &[bytemuck::bytes_of(&v)]));
     }
+    pub fn fade(&self, time: Duration) {
+        let _ = self
+            .tx
+            .send(message(9, &[&(time.as_millis() as u32).to_ne_bytes()]));
+    }
     pub fn note(&self, n: Note) {
         let _ = self.tx.send(message(
             2,
@@ -492,6 +518,7 @@ pub fn worker(silent: bool) -> Result<(), Box<dyn std::error::Error>> {
     let mut pcm = [0i16; 4096];
     let mut frame = Frame::zeroed();
     let mut elapsed = 0u64;
+    let mut fade = Fade::default();
     // Sample deadlines avoid accumulating whole-buffer rounding error.
     let interval = u64::from(rate) / 180;
     let mut next = interval;
@@ -512,9 +539,17 @@ pub fn worker(silent: bool) -> Result<(), Box<dyn std::error::Error>> {
                 && let Ok(mut change) = take.pop()
             {
                 engine.apply(&mut change);
-                if let Change::Play(_) = change {
-                    elapsed = 0;
-                    next = interval;
+                match change {
+                    Change::Play(_) => {
+                        elapsed = 0;
+                        next = interval;
+                        fade = Fade::default();
+                    }
+                    Change::Fade(ms) => {
+                        let left = (ms as u64 * rate as u64 / 1000) as u32;
+                        fade = Fade { left, total: left };
+                    }
+                    _ => {}
                 }
                 // There is always room, since only this thread adds to it.
                 if let Err(rtrb::PushError::Full(c)) = discard.push(change) {
@@ -542,12 +577,13 @@ pub fn worker(silent: bool) -> Result<(), Box<dyn std::error::Error>> {
                     .zip(block.chunks_exact_mut(channels))
                 {
                     dst.fill(0.);
+                    let level = fade.next();
                     if !silent {
                         if channels == 1 {
-                            dst[0] = (pair[0] as f32 + pair[1] as f32) / 65536.;
+                            dst[0] = (pair[0] as f32 + pair[1] as f32) / 65536. * level;
                         } else {
-                            dst[0] = pair[0] as f32 / 32768.;
-                            dst[1] = pair[1] as f32 / 32768.;
+                            dst[0] = pair[0] as f32 / 32768. * level;
+                            dst[1] = pair[1] as f32 / 32768. * level;
                         }
                     }
                 }
@@ -687,6 +723,16 @@ mod tests {
         e.mask = 0;
         renders(&mut e, 3);
         assert!(renders(&mut e, 1).1);
+
+        // The demo is not repeating yet, but does once its order list runs out.
+        let (s, ..) = renders(&mut e, 94);
+        assert_eq!(s.repeated, 0);
+        assert!((0..60).any(|_| renders(&mut e, 94).0.repeated != 0));
+        let (tag, body) = receive(&mut &message(9, &[&6000u32.to_ne_bytes()])[..]).unwrap();
+        assert!(matches!(parse(tag, body), Some(Change::Fade(6000))));
+        let mut fade = Fade { left: 4, total: 4 };
+        assert_eq!([0; 5].map(|_| fade.next()), [0.75, 0.5, 0.25, 0., 0.]);
+        assert_eq!(Fade::default().next(), 1.);
 
         // 24 clocks a beat at speed 6 is one per tick, evenly spread.
         e.play(Mode::Song, 0, 0, 0);

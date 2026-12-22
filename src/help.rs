@@ -23,6 +23,8 @@ pub fn page(view: View) -> (&'static str, &'static [&'static str]) {
                 "M  S          Mute or solo.  Double-click also mutes",
                 "+  -          Next or previous order",
                 "G             Edit the pattern that is playing",
+                "R             Radio: random songs from modland.com",
+                "N  P  K       Radio: next, previous, keep this song",
                 "",
                 "On a Mac keyboard hold fn for the function keys.",
                 "Alt is the Option key.",

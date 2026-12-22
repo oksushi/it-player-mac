@@ -38,6 +38,12 @@ Part I", IEEE/ACM TASLP 22(12), 2014. Neither document is included here.
 Minimoog and Moog are trademarks of their owner, which has no connection with
 this project.
 
+## Radio
+
+The radio downloads songs from the [Modland](https://modland.com) archive when a
+listener asks for them. This repository and the app contain none of them. Each
+song belongs to its artist, and Modland has no connection with this project.
+
 ## Building from source
 
 Cargo resolves the Rust dependencies pinned in Cargo.lock. The project

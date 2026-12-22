@@ -51,6 +51,23 @@ On the playing screen, **Space** plays or stops, the arrows select a
 channel, and **M** and **S** mute or solo it. Command-1 to Command-8 also
 switch screens, which helps when macOS keeps a function key for itself.
 
+### Radio
+
+Press **R** on the playing screen, or **Command-R** anywhere, to hear random
+Impulse Tracker songs from the [Modland](https://modland.com) archive. The next
+song starts when one ends or begins to repeat, or after ten minutes.
+
+| Keys | Action |
+| --- | --- |
+| N / P | Next / previous song |
+| K | Keep the song in your [library](#choose-a-library), or in `Music/IT Player for Mac` |
+| R | Turn the radio off |
+
+Every song opens like any other, so you can look through its patterns and
+samples. If you change one, the radio waits for you. The app downloads
+Modland's song list about once a month, and one song ahead while you listen.
+The songs belong to their artists. This project is not connected with Modland.
+
 ## Write music
 
 Notes use two rows of the keyboard as a piano, from Z and from Q. Option
