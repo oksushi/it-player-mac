@@ -2,7 +2,7 @@
 
 Small fixes, documentation improvements and playback tests are welcome.
 For a large change, [open an issue](https://github.com/oksushi/it-player-mac/issues/new/choose)
-first so we can discuss how it fits a read-only player.
+first so we can discuss how it fits the tracker.
 
 ## Send a pull request
 

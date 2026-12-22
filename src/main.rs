@@ -1,10 +1,27 @@
 mod app;
+mod block;
+mod browser;
+mod export;
+mod fields;
+mod help;
+mod input;
+mod lists;
+mod midi;
 mod motion;
+mod pattern;
 mod player;
+mod sample;
 mod screen;
 mod song;
+#[cfg(test)]
+mod tests;
+mod views;
 use song::Song;
-use std::path::Path;
+use std::{
+    ffi::{CStr, OsStr, c_char, c_void},
+    os::unix::ffi::OsStrExt,
+    path::Path,
+};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let arg = args.next();
@@ -16,12 +33,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::process::exit(2)
             }
         }
+        // One song on stdin becomes a WAV file, with its events on stdout.
+        Some("--render") => {
+            let mask = args.next().ok_or("Missing channel mask")?;
+            let file = args.next().ok_or("Missing file")?;
+            export::worker(&mask.to_string_lossy(), Path::new(&file))?
+        }
+        Some("--export-live") => {
+            let song = Song::read(Path::new(&args.next().ok_or("Missing file")?))?;
+            let folder = args.next().ok_or("Missing folder")?;
+            let (say, news) = std::sync::mpsc::channel();
+            let made = export::ableton(&song, song.muted(), Path::new(&folder), &say)?;
+            drop(news);
+            println!("{}", made.display());
+        }
         Some("--check" | "--probe") => {
             let song = Song::read(Path::new(&args.next().ok_or("Missing file")?))?;
             if mode == Some("--check") {
                 player::check(song)?
             } else {
-                let mut p = player::Player::play(&song, song.muted, true)?;
+                let mut p = player::Player::open(&song, song.muted(), true, None)?;
+                p.play(player::Mode::Song, 0, 0, 0);
                 loop {
                     if let Some(f) = p.poll()? {
                         if f.seconds >= 10 {
@@ -48,6 +80,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 window.app.load(path);
             }
+            window.app.connect();
             unsafe { run_window(std::ptr::from_mut(&mut window).cast()) }
         }
     }
@@ -59,7 +92,22 @@ struct Window {
     screen: screen::Screen,
 }
 unsafe extern "C" {
-    fn run_window(window: *mut std::ffi::c_void);
+    fn run_window(window: *mut c_void);
+}
+fn path(file: *const c_char) -> std::path::PathBuf {
+    // AppKit always passes a valid, terminated path.
+    OsStr::from_bytes(unsafe { CStr::from_ptr(file) }.to_bytes()).into()
+}
+/// Copy text into a buffer that AppKit owns.
+fn give(bytes: &[u8], text: *mut c_char, size: usize) -> bool {
+    if bytes.len() >= size || bytes.contains(&0) {
+        return false;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), text.cast(), bytes.len());
+        *text.add(bytes.len()) = 0;
+    }
+    true
 }
 // AppKit makes these callbacks serially on the main thread during run_window.
 #[unsafe(no_mangle)]
@@ -73,16 +121,58 @@ extern "C" fn tracker_pixels(w: &mut Window) -> *const u32 {
     w.screen.0.as_ptr()
 }
 #[unsafe(no_mangle)]
-extern "C" fn tracker_key(w: &mut Window, key: u16, ascii: u8, option: bool) {
-    w.app.key(key, ascii, option)
+extern "C" fn tracker_key(w: &mut Window, code: u16, ch: u8, mods: u8, repeat: bool) {
+    w.app.press_key(input::Key {
+        code,
+        ch,
+        mods,
+        repeat,
+    })
+}
+#[unsafe(no_mangle)]
+extern "C" fn tracker_key_up(w: &mut Window, code: u16) {
+    w.app.key_up(code)
 }
 #[unsafe(no_mangle)]
 extern "C" fn tracker_click(w: &mut Window, x: u32, y: u32, double: bool) {
     w.app.click(x as usize, y as usize, double)
 }
 #[unsafe(no_mangle)]
-extern "C" fn tracker_open(w: &mut Window, file: *const std::ffi::c_char) {
-    use std::os::unix::ffi::OsStrExt;
-    let path = std::ffi::OsStr::from_bytes(unsafe { std::ffi::CStr::from_ptr(file) }.to_bytes());
-    w.app.load(path.into())
+extern "C" fn tracker_drag(w: &mut Window, x: u32, y: u32) {
+    w.app.drag(x as usize, y as usize)
+}
+#[unsafe(no_mangle)]
+extern "C" fn tracker_command(w: &mut Window, id: i32) {
+    w.app.command(id)
+}
+#[unsafe(no_mangle)]
+extern "C" fn tracker_open(w: &mut Window, file: *const c_char) {
+    w.app.open(path(file))
+}
+#[unsafe(no_mangle)]
+extern "C" fn tracker_modified(w: &mut Window) -> bool {
+    w.app.modified()
+}
+/// What AppKit should ask for next, or 0. The text is a suggested name or a path.
+#[unsafe(no_mangle)]
+extern "C" fn tracker_request(w: &mut Window, text: *mut c_char, size: usize) -> i32 {
+    let Some(r) = w.app.request.take() else {
+        return 0;
+    };
+    let (code, s) = r.code();
+    if give(s.as_bytes(), text, size) {
+        code
+    } else {
+        0
+    }
+}
+/// The folder of the current song, where save panels start.
+#[unsafe(no_mangle)]
+extern "C" fn tracker_folder(w: &mut Window, text: *mut c_char, size: usize) -> bool {
+    let folder = w.app.path.as_deref().and_then(Path::parent);
+    folder.is_some_and(|p| give(p.as_os_str().as_bytes(), text, size))
+}
+#[unsafe(no_mangle)]
+extern "C" fn tracker_chosen(w: &mut Window, code: i32, file: *const c_char) {
+    w.app.chosen(code, path(file))
 }

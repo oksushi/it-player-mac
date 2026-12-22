@@ -1,7 +1,7 @@
 # Credits and redistribution
 
 IT Player for Mac is an unofficial player. The [BSD 3-Clause license](LICENSE)
-covers the new player code and generated demo. Existing works retain
+covers the new player and editor code and generated demo. Existing works retain
 their respective copyrights and license terms.
 
 ## Impulse Tracker
@@ -11,7 +11,7 @@ Copyright (c) 2024, Jeffrey Lim. [BSD 3-Clause terms](licenses/impulse-tracker.t
 [Upstream revision 58c44e4](https://github.com/jthlim/impulse-tracker/tree/58c44e48dfdf479b186db17df0f2fa494b8c9aa9)
 provides the file format reference and screen palette. The player uses
 the camouflage palette from IT_S.ASM and a new Rust implementation of
-the interface. The replay engine also incorporates material from the
+the interface. Its release documents describe the editor's keys. The replay engine also incorporates material from the
 original tracker. This repository omits the DOS distribution, icon,
 tutorial music and sample recordings.
 
@@ -21,8 +21,11 @@ Copyright (c) 2022-2025, Olav Sørensen. All rights reserved.
 [BSD 3-Clause terms](vendor/it2play/LICENSE).
 
 The C replay engine is a subset of [upstream revision 4ff2781](https://github.com/8bitbubsy/it2play/tree/4ff2781db8e782a47625f676ab5df62e39367278).
-Local changes add a read-only tick position accessor in
-`it2drivers/sb16mmx.c` and limit `it_d_rm.c` to IT loading. The standalone
+Local changes add a read-only tick position accessor, a tick callback and
+a clean ramp for exported notes in `it2drivers/sb16mmx.c`. They add idle,
+pattern and single-pass playback, free notes and position callbacks in
+`it_music.c`, add one sample slot in `it_structs.h` for notes sent to MIDI,
+and limit `it_d_rm.c` to IT loading. The standalone
 player, upstream audio backends, S3M loader and MMCMP decompressor are
 omitted. This project supplies its own audio bridge.
 
