@@ -335,60 +335,27 @@ impl App {
     /// Put the slices in empty sample slots, as one change with `more`.
     fn keep(&mut self, more: impl FnOnce(&mut Song, &[usize], u8)) -> Option<Vec<usize>> {
         let c = self.chop.as_ref()?;
-        let count = c.points.len();
-        let free: Vec<usize> = (0..99)
-            .filter(|&i| {
-                self.song
-                    .samples
-                    .get(i)
-                    .is_none_or(|s| !s.has_data() && self.song.sample_name(i + 1).is_empty())
-            })
-            .take(count)
-            .collect();
-        if free.len() < count {
-            self.say(format!(
-                "{count} slices need {count} empty sample slots, but only {} are left.",
-                free.len()
-            ));
-            return None;
-        }
-        let instruments = self.song.instrument_mode();
-        let blank = crate::song::blank_instrument();
-        let instrument =
-            (0..99).find(|&i| self.song.instruments.get(i).is_none_or(|v| *v == blank));
-        if instruments && instrument.is_none() {
-            self.say("All 99 instruments are in use.");
-            return None;
-        }
         let source = self.song.samples[c.sample].clone();
-        let slices: Vec<Sample> = (0..count)
+        let slices = (0..c.points.len())
             .map(|i| {
                 let to = c.points.get(i + 1).copied().unwrap_or(c.len);
                 slice(&source, c.points[i], to, i + 1)
             })
             .collect();
-        let at = instrument.unwrap_or(0);
-        self.edit(0, |song| {
-            for (s, &i) in slices.into_iter().zip(&free) {
-                *song.sample_mut(i) = s
-            }
-            if instruments {
+        self.place(
+            slices,
+            "slices",
+            |v, slots| {
                 // One key for each slice, all sounding at their own pitch.
-                let v = song.instrument_mut(at);
-                *v = *blank;
                 v[0x20..0x3A].copy_from_slice(&source.head[20..46]);
-                for (n, &i) in free.iter().enumerate() {
+                for (n, &i) in slots.iter().enumerate() {
                     let key = slice_key(n) as usize;
                     v[0x40 + key * 2] = 60;
                     v[0x41 + key * 2] = i as u8 + 1;
                 }
-            }
-            more(song, &free, at as u8 + 1)
-        });
-        if instruments {
-            self.instrument = at
-        }
-        Some(free)
+            },
+            more,
+        )
     }
     fn keep_slices(&mut self) -> Option<Vec<usize>> {
         self.keep(|_, _, _| {})

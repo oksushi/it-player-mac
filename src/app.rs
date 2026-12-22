@@ -134,6 +134,7 @@ pub struct App {
     pub form: Form,
     pub sample: usize,
     pub chop: Option<crate::chop::Chop>,
+    pub synth: crate::synth_screen::Synth,
     pub instrument: usize,
     /// General, volume, panning, pitch
     pub tab: usize,
@@ -246,6 +247,7 @@ impl App {
             form: Default::default(),
             sample: 0,
             chop: None,
+            synth: Default::default(),
             instrument: 0,
             tab: 0,
             lower: false,
@@ -435,6 +437,7 @@ impl App {
         self.saved_mute = self.muted;
         self.held.clear();
         self.chop = None;
+        self.synth.open = false;
         self.player = None;
         self.rest();
         self.editor.pattern = self.frame.status.pattern as usize;
@@ -832,7 +835,7 @@ impl App {
     pub fn playing(&self) -> bool {
         self.player.as_ref().is_some_and(|p| p.mode != Mode::Stop)
     }
-    fn ensure(&mut self) -> bool {
+    pub fn ensure(&mut self) -> bool {
         self.used = Instant::now();
         if cfg!(test) {
             // Tests have no worker program and should not make a sound.
@@ -889,7 +892,7 @@ impl App {
         }
     }
     /// A channel for trying sounds that no mute will hide.
-    fn spare(&self) -> u8 {
+    pub fn spare(&self) -> u8 {
         let mask = self.mask();
         (0..64).rev().find(|i| mask >> i & 1 == 0).unwrap_or(63)
     }
@@ -934,6 +937,12 @@ impl App {
         }
     }
     fn lift(&mut self, n: Note) {
+        if n.number == crate::synth_screen::TRIAL {
+            if let Some(note) = self.end_synth() {
+                self.sound(Note { note, ..n })
+            }
+            return;
+        }
         let i = (n.number as usize).saturating_sub(1);
         let note = if n.sample || !self.song.instrument_mode() {
             match self.song.samples.get(i).map(|s| s.head[18]) {
@@ -962,6 +971,8 @@ impl App {
                     self.release(1000 + note as u16);
                     self.enter_note(note, Some(volume), 1000 + note as u16);
                     self.settle();
+                } else if self.synth.open && self.browser.is_none() {
+                    self.press_synth(1000 + note as u16, note, volume)
                 } else {
                     let sample = self.view != View::Instruments && !self.song.instrument_mode()
                         || self.view == View::Samples;
@@ -1110,6 +1121,7 @@ impl App {
             self.form.off();
             self.typed.clear();
             self.chop = None;
+            self.synth.open = false;
             self.merge = 0;
             self.view = view;
         }
@@ -1217,7 +1229,8 @@ impl App {
                 self.lift(n)
             }
         }
-        self.release(code)
+        self.release(code);
+        self.render_synth()
     }
     pub fn press_key(&mut self, k: Key) {
         self.dirty = true;
@@ -1462,7 +1475,7 @@ impl App {
         self.dirty = true;
         match self.view {
             View::Pattern => self.pattern_click(px, py, true),
-            View::Instruments => self.envelope_drag(px, py),
+            View::Instruments if !self.synth.open => self.envelope_drag(px, py),
             View::Samples => self.chop_drag(px),
             _ => {}
         }

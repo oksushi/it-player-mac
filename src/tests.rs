@@ -534,3 +534,39 @@ fn random_input_never_breaks_a_song() {
         }
     }
 }
+
+#[test]
+fn synthesizer_makes_a_playable_instrument() {
+    let mut a = blank();
+    a.press_key(f(3));
+    // Without instruments it makes one sample.
+    a.press_key(alt(b'y'));
+    assert!(a.synth.open);
+    Screen::new().draw(&a);
+    a.press_key(alt(b'y'));
+    assert_eq!(a.song.samples.len(), 1);
+    assert!(!a.synth.open && a.song.instruments.is_empty());
+    a.command(command::UNDO);
+    a.enable_instruments(false);
+    a.press_key(f(4));
+    a.press_key(alt(b'y'));
+    // Down from the bass presets to a lead, then change a setting.
+    a.press_key(at(code::DOWN));
+    a.press_key(at(code::DOWN));
+    assert_eq!(crate::synth::name(&a.synth.patch), "Singing Lead");
+    a.press_key(at(code::TAB));
+    let before = a.synth.patch;
+    a.press_key(at(code::RIGHT));
+    assert_eq!(a.synth.patch[26], before[26] + 1);
+    a.press_key(at(code::ESCAPE));
+    assert!(a.synth.open && a.form.focus.is_none());
+    a.press_key(alt(b'y'));
+    assert_eq!((a.view, a.instrument), (View::Instruments, 0));
+    assert_eq!(a.song.instrument_name(1), "Singing Lead");
+    assert_eq!(a.song.samples.len(), 6);
+    let v = a.song.instruments[0].clone();
+    assert_eq!([30, 60, 90].map(|k| v[0x41 + k * 2]), [2, 4, 6]);
+    // One change makes all of it.
+    a.command(command::UNDO);
+    assert!(a.song.samples.is_empty() && a.song.instruments.is_empty());
+}
