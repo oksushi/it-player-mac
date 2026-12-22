@@ -158,6 +158,8 @@ impl Screen {
         self.rect(2, 65, 636, 10, 1);
         let msg = if !a.message.is_empty() {
             a.message.clone()
+        } else if a.radio.on && (a.radio.waiting || a.view == View::Info) {
+            a.radio.status()
         } else if let Some(w) = &song.warning {
             w.clone()
         } else if a.playing() {
@@ -171,7 +173,7 @@ impl Screen {
                 s.voices
             )
         } else if a.view == View::Info {
-            "Stopped.  F5 or Space plays the song.  F2 edits.  F9 loads a module.".into()
+            "Stopped.  F5 or Space plays the song.  F2 edits.  F9 loads.  R is radio.".into()
         } else {
             "Stopped.  F1 shows the keys for this screen.".into()
         };

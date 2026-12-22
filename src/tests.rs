@@ -570,3 +570,77 @@ fn synthesizer_makes_a_playable_instrument() {
     a.command(command::UNDO);
     assert!(a.song.samples.is_empty() && a.song.instruments.is_empty());
 }
+
+#[test]
+fn radio_moves_through_songs_and_spares_your_work() {
+    use crate::{
+        radio::{Found, Track},
+        song::{DEMO, Song},
+    };
+    let found = |title: &str| {
+        let track = Track::new(&format!("Impulsetracker/Someone/{title}.it"), DEMO.to_vec());
+        Some(Found {
+            track: track.into(),
+            song: Song::parse(DEMO, format!("{title}.it")).unwrap(),
+        })
+    };
+    let title = |a: &App| a.radio.track().unwrap().title.clone();
+    let dir = temporary("radio");
+    let mut a = App::new();
+    a.set_library(dir.clone());
+    // Unsaved work comes first.
+    a.press_key(ch(b'm'));
+    a.press_key(ch(b'r'));
+    assert!(a.dialog.is_some() && !a.radio.on);
+    a.press_key(ch(b'y'));
+    assert!(a.radio.on && a.radio.waiting);
+    Screen::new().draw(&a);
+    a.radio.next = found("one");
+    a.tick(0.);
+    assert_eq!((title(&a), a.path.is_none()), ("one".into(), true));
+    assert!(!a.modified() && !a.radio.waiting);
+    a.radio.next = found("two");
+    a.press_key(ch(b'n'));
+    assert_eq!((title(&a), &a.song.file[..]), ("two".into(), "two.it"));
+    a.press_key(ch(b'p'));
+    assert_eq!(title(&a), "one");
+    a.press_key(ch(b'n'));
+    assert_eq!(title(&a), "two");
+    a.press_key(ch(b'k'));
+    assert!(dir.join("Someone - two.it").is_file());
+
+    // The song goes on when it repeats or ends, but not under a question.
+    let mut heard = a.frame;
+    heard.status.mode = 1;
+    heard.scope[0] = 1000;
+    a.radio_heard(&heard, false);
+    assert_eq!(title(&a), "two");
+    a.radio.next = found("three");
+    a.press_key(f(2));
+    a.press_key(f(2));
+    assert!(a.dialog.is_some());
+    a.radio_heard(&heard, true);
+    assert_eq!(title(&a), "two");
+    a.press_key(at(code::ESCAPE));
+    a.radio_heard(&heard, true);
+    assert_eq!(title(&a), "three");
+
+    // A song you changed stays until you decide what to do with it.
+    a.edit(0, |s| crate::song::put_name(&mut s.head[4..30], "Mine"));
+    a.radio.next = found("four");
+    a.show(View::Info);
+    a.press_key(ch(b'n'));
+    assert_eq!(title(&a), "three");
+    a.radio_heard(&heard, true);
+    assert!(!a.radio.on && a.song.title() == "Mine" && a.modified());
+
+    // Opening or saving anything else ends the radio.
+    a.command(command::UNDO);
+    a.press_key(ch(b'r'));
+    assert!(a.radio.on);
+    a.radio.next = found("five");
+    a.tick(0.);
+    a.save_as();
+    assert!(a.take_request().is_some() && !a.radio.on);
+    std::fs::remove_dir_all(dir).unwrap();
+}

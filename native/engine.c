@@ -17,7 +17,7 @@ int32_t IT_Transport;
 bool IT_Offline;
 static uint16_t serial, new_row;
 static uint8_t beat = 4;
-static bool remute = true, once, ending;
+static bool remute = true, once, ending, repeated;
 
 // Notes, rows and MIDI clocks from the last render, in time order per kind.
 enum { EV_ON = 1, EV_OFF, EV_CLOCK, EV_START, EV_STOP, EV_ROW, EV_END };
@@ -71,11 +71,14 @@ static void press(Held *h, slaveChn_t *s, uint8_t midi, uint32_t offset) {
 }
 
 static uint8_t visited[MAX_ORDERS][(MAX_ROWS + 7) / 8];
-// When exporting, stop instead of entering a place that was already played.
+// Note when a song returns to a place that was already played. When exporting,
+// stop instead of entering it.
 bool IT_OrderEntered(uint16_t order, uint16_t row) {
-    if (!once || order >= MAX_ORDERS || row >= MAX_ROWS) return false;
+    if (order >= MAX_ORDERS || row >= MAX_ROWS) return false;
     uint8_t *v = &visited[order][row / 8], bit = 1 << (row & 7);
     if (Song.StopSong || (*v & bit)) {
+        repeated = true;
+        if (!once) return false;
         IT_Transport = 0;
         ending = true;
         return true;
@@ -145,6 +148,7 @@ void it_play(int32_t mode, uint16_t order, uint16_t pattern, uint16_t row, uint1
     if (playing) event(EV_STOP, 0);
     Music_PlaySong(order);
     memset(visited, 0, sizeof visited);
+    repeated = false;
     Song.StopSong = false;
     Song.CurrentPattern = pattern < MAX_PATTERNS ? pattern : 0;
     Song.NumberOfRows = 0;
@@ -317,7 +321,7 @@ typedef struct { uint8_t sample, note, volume, pan; } Channel;
 typedef struct {
     uint16_t order, pattern, row, speed, tempo, voices, ticks_left, tick_phase;
     uint16_t mode, serial, global, instruments[64];
-    uint16_t unused;
+    uint16_t repeated;
     Channel channel[64];
 } Status;
 _Static_assert(sizeof(Status) == 408, "Rust Status ABI");
@@ -334,7 +338,8 @@ void it_render(int16_t *out, int32_t frames, uint64_t mask, Status *state) {
                        .row = Song.CurrentRow, .speed = Song.CurrentSpeed,
                        .tempo = Song.Tempo, .ticks_left = Song.CurrentTick,
                        .tick_phase = SB16MMX_TickPhase(), .mode = IT_Transport,
-                       .serial = serial, .global = Song.GlobalVolume };
+                       .serial = serial, .global = Song.GlobalVolume,
+                       .repeated = repeated };
     for (unsigned i = 0; i < Driver.NumChannels; i++) {
         slaveChn_t *s = &sChn[i];
         if (!(s->Flags & SF_CHAN_ON) || (s->Flags & SF_NOTE_STOP)) continue;

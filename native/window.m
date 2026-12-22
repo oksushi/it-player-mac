@@ -137,6 +137,8 @@ extern const uint32_t *tracker_pixels(void *);
     add(play,@"Play from Cursor  (F7)",107,@"");
     add(play,@"Stop  (F8)",108,@"");
     [play addItem:gap.copy];
+    add(play,@"Radio  (R)",14,@"r");
+    [play addItem:gap.copy];
     add(play,@"Mute Channel  (⌥F9)",12,@"");
     add(play,@"Solo Channel  (⌥F10)",13,@"");
     [play addItem:gap.copy];

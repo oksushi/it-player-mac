@@ -46,6 +46,7 @@ pub enum Ask {
     Host(usize),
     Slices,
     SliceRows,
+    Radio,
 }
 pub struct Dialog {
     pub title: String,
@@ -91,6 +92,7 @@ pub mod command {
     pub const MARK_ALL: i32 = 11;
     pub const MUTE: i32 = 12;
     pub const SOLO: i32 = 13;
+    pub const RADIO: i32 = 14;
     /// 20 to 27 show each view in turn.
     pub const VIEW: i32 = 20;
     /// 101 to 112 press a function key.
@@ -135,6 +137,7 @@ pub struct App {
     pub sample: usize,
     pub chop: Option<crate::chop::Chop>,
     pub synth: crate::synth_screen::Synth,
+    pub radio: crate::radio::Radio,
     pub instrument: usize,
     /// General, volume, panning, pitch
     pub tab: usize,
@@ -162,7 +165,7 @@ pub struct App {
     backed_up: HashSet<PathBuf>,
     held: Vec<(u16, Note)>,
     used: Instant,
-    module_folder: Option<PathBuf>,
+    pub module_folder: Option<PathBuf>,
     sample_folder: Option<PathBuf>,
     loading: Option<(PathBuf, Loaded)>,
     exporting: Option<(mpsc::Receiver<String>, mpsc::Receiver<Exported>)>,
@@ -187,7 +190,11 @@ fn remember(name: &str, value: &[u8]) {
         let _ = fs::write(p, value);
     }
 }
-fn home() -> PathBuf {
+/// For what can be fetched again
+pub fn caches() -> PathBuf {
+    home().join("Library/Caches/IT Player for Mac")
+}
+pub fn home() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| "/".into())
@@ -248,6 +255,7 @@ impl App {
             sample: 0,
             chop: None,
             synth: Default::default(),
+            radio: Default::default(),
             instrument: 0,
             tab: 0,
             lower: false,
@@ -329,6 +337,10 @@ impl App {
     // The document
     pub fn modified(&self) -> bool {
         self.revision != self.saved || self.muted != self.saved_mute
+    }
+    /// Has the song itself changed, apart from what is muted?
+    pub fn edited(&self) -> bool {
+        self.revision != self.saved
     }
     /// Every change to the song goes through here, so that all of them can be
     /// undone and heard at once. Equal nonzero `merge` values undo together.
@@ -442,6 +454,13 @@ impl App {
         self.rest();
         self.editor.pattern = self.frame.status.pattern as usize;
     }
+    /// Make a song that has no file the document.
+    pub fn take_song(&mut self, song: Song) {
+        self.song = song;
+        self.path = None;
+        self.message.clear();
+        self.adopt();
+    }
     /// Show the start of the song while nothing plays.
     fn rest(&mut self) {
         self.frame = Frame::zeroed();
@@ -503,6 +522,7 @@ impl App {
         self.read(path)
     }
     fn read(&mut self, path: PathBuf) {
+        self.radio_off();
         self.help = false;
         self.say(format!(
             "Loading {:.43} ...  Esc cancels",
@@ -515,6 +535,7 @@ impl App {
         });
     }
     fn blank(&mut self) {
+        self.radio_off();
         self.song = Song::blank();
         self.path = None;
         self.browser = None;
@@ -723,6 +744,15 @@ impl App {
             )
         });
     }
+    /// What AppKit should ask for. A save panel is about the current song, so
+    /// the radio must not change it behind the panel.
+    pub fn take_request(&mut self) -> Option<Request> {
+        let r = self.request.take();
+        if r.as_ref().is_some_and(|r| !matches!(r, Request::Reveal(_))) {
+            self.radio_off()
+        }
+        r
+    }
     pub fn save(&mut self) {
         match self.path.clone() {
             Some(p) => self.save_to(&p),
@@ -851,6 +881,7 @@ impl App {
     }
     fn start(&mut self, mode: Mode, order: usize, pattern: usize, row: usize) {
         self.loading = None;
+        self.radio.restart();
         self.rest();
         self.held.clear();
         if self.ensure()
@@ -869,6 +900,7 @@ impl App {
         self.start(Mode::Pattern, 0, pattern, row)
     }
     pub fn stop(&mut self) {
+        self.radio.restart();
         self.rest();
         self.held.clear();
         self.used = Instant::now();
@@ -1025,6 +1057,7 @@ impl App {
         for input in midi::received() {
             self.midi_input(input)
         }
+        self.radio_tick();
         let mut fresh = false;
         let polled = self.player.as_mut().map(Player::poll);
         match polled {
@@ -1032,6 +1065,7 @@ impl App {
                 let was = self.frame.status.voices != 0 || self.frame.scope.iter().any(|&v| v != 0);
                 self.frame = f;
                 fresh = true;
+                let ended = f.status.mode == 0 && self.playing();
                 if f.status.mode == 0 {
                     let p = self.player.as_mut().unwrap();
                     if p.mode != Mode::Stop {
@@ -1054,12 +1088,15 @@ impl App {
                         self.settle();
                     }
                 }
+                self.radio_heard(&f, ended);
             }
             Some(Err(e)) => {
                 self.player = None;
                 self.rest();
                 self.held.clear();
-                self.say(e);
+                if !self.radio_failed() {
+                    self.say(e)
+                }
             }
             _ => {}
         }
@@ -1153,6 +1190,7 @@ impl App {
                 let rows = self.song.rows(self.editor.pattern);
                 self.editor.mark = Some([(0, 0), (rows - 1, 63)])
             }
+            command::RADIO => self.toggle_radio(),
             command::MUTE | command::SOLO => self.mix(id == command::SOLO),
             101..=112 => self.press_key(Key {
                 code: code::F[(id - command::FUNCTION) as usize],
@@ -1171,6 +1209,7 @@ impl App {
             Ask::Discard(_) => {}
             Ask::Instruments => self.enable_instruments(yes),
             _ if !yes => {}
+            Ask::Radio => self.radio_on(),
             Ask::Host(sample) => self.host_sample(sample),
             Ask::Rows => {
                 let p = self.editor.pattern;
@@ -1394,6 +1433,10 @@ impl App {
             }
             (_, b'm') if !k.repeat => self.mix(false),
             (_, b's') if !k.repeat => self.mix(true),
+            (_, b'r') if !k.repeat => self.toggle_radio(),
+            (_, b'n') if !k.repeat && self.radio.on => self.skip(false),
+            (_, b'p') if !k.repeat && self.radio.on => self.skip(true),
+            (_, b'k') if !k.repeat && self.radio.on => self.keep_song(),
             (_, b'g') => {
                 self.show(View::Pattern);
                 (self.editor.pattern, self.editor.row) = (pattern, row);

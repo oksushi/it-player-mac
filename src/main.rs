@@ -11,6 +11,7 @@ mod midi;
 mod motion;
 mod pattern;
 mod player;
+mod radio;
 mod sample;
 mod sandbox;
 mod screen;
@@ -161,7 +162,7 @@ extern "C" fn tracker_modified(w: &mut Window) -> bool {
 /// What AppKit should ask for next, or 0. The text is a suggested name or a path.
 #[unsafe(no_mangle)]
 extern "C" fn tracker_request(w: &mut Window, text: *mut c_char, size: usize) -> i32 {
-    let Some(r) = w.app.request.take() else {
+    let Some(r) = w.app.take_request() else {
         return 0;
     };
     let (code, s) = r.code();
