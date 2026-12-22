@@ -89,7 +89,7 @@ enum // 8bb: audio driver flags
 
 // 8bb: do NOT change these, it will only mess things up!
 #define MAX_PATTERNS 200
-#define MAX_SAMPLES 100
+#define MAX_SAMPLES 101 // IT Player for Mac: slot 101 is a silent stand-in for MIDI notes
 #define MAX_INSTRUMENTS 100
 #define MAX_ORDERS 256
 #define MAX_ROWS 200

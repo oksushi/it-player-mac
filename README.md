@@ -1,8 +1,9 @@
 # IT Player for Mac
 
-An unofficial, read-only macOS player for Impulse Tracker (.IT) music.
-Watch notes scroll past, follow the channel meters, and mute or solo individual
-parts while a song plays. The player opens local files and needs no DOS emulator.
+An unofficial macOS player and tracker for Impulse Tracker (.IT) music.
+Play a song and watch its notes and channel meters, or write one: edit
+patterns, samples, instruments and orders with the original's keys, then
+save it as an .IT file or take it to Ableton Live. It needs no DOS emulator.
 
 ## Build and play
 
@@ -28,13 +29,61 @@ Mac keyboard you may need to hold **fn** for the function keys.
 
 | Keys | Action |
 | --- | --- |
-| Space | Play or stop |
-| F5 / F8 | Play from the beginning / stop |
-| Arrows / Page Up / Page Down | Select a channel / move 16 channels |
-| M / Option-F9 | Toggle mute on the selected channel |
-| S / Option-F10 | Solo or restore the previous mix |
-| Backspace / Escape | Parent directory / cancel |
-| F1 | Keyboard help |
+| F1 | Keys for the current screen |
+| F2 / F3 / F4 | Pattern, samples, instruments |
+| F11 / F12 | Orders and channels, song variables |
+| Shift-F9 / Shift-F1 | Song message, MIDI and Ableton Live |
+| F5 / F6 / F7 / F8 | Play the song, this pattern, from here / stop |
+| F9 / F10 / Command-S | Load / save as / save |
+| Option-F9 / Option-F10 | Mute / solo the channel |
+| Command-Z / Shift-Command-Z | Undo / redo |
+
+On the playing screen, **Space** plays or stops, the arrows select a
+channel, and **M** and **S** mute or solo it. Command-1 to Command-8 also
+switch screens, which helps when macOS keeps a function key for itself.
+
+## Write music
+
+Notes use two rows of the keyboard as a piano, from Z and from Q. Option
+takes the place of Alt for block commands: Option-B and Option-E mark a
+block, Option-C copies and Option-P pastes. Shift with the arrows or a
+mouse drag also marks. While a song plays the cursor follows it, so notes
+are recorded as you play them. Control-F turns that off.
+
+Press **Return** in the sample or instrument list to load WAV, AIFF, ITS
+and ITI files, or to look inside another .IT file and take a sound from it.
+
+Saving replaces the file only when the new one is complete. The first save
+over an existing file in a session also keeps the old version beside it as
+`<name>.it.bak`.
+
+## Use it with Ableton Live
+
+**Export for Ableton Live** (Command-E) makes a new folder with:
+
+- `Full mix.wav` and a WAV stem for each channel, all the same length
+- `Notes.mid`, with one track for each instrument
+- every sample as a WAV file
+- `Read me.txt`, with the tempo to set and the steps to follow
+
+Mutes and solo apply to the export. Slides, vibrato and other tracker
+effects are in the audio but not in the MIDI file.
+
+**Live link.** While the app is open it offers a MIDI port called
+*Impulse Tracker*. On the Shift-F1 screen you can:
+
+- send notes from every channel, or only from instruments that have a MIDI
+  channel set on F4. Those play in Live and stay silent in the tracker
+- send MIDI clock, so that Live can follow the tracker's tempo
+- play and record from a MIDI keyboard or from a track in Live
+- start and stop the tracker with Live's transport
+
+In Live, enable the port for Track or Sync in the MIDI settings. The
+tracker sends clock but does not follow the tempo of incoming clock. The
+MIDI port and export files are tested without Live itself.
+
+The same export runs from a terminal as
+`it-player-mac --export-live <file.it> <folder>`.
 
 ### Choose a library
 
@@ -57,7 +106,12 @@ Use trusted modules only. The native replay code runs with the user's
 permissions and the worker process has no security sandbox. The player
 accepts classic IMPM files up to 64 MiB and limits decoded samples to
 128 MiB. It can repair some invalid sample loops or offsets in memory.
-Missing samples may play as silence. The player never writes to a song.
+Missing samples may play as silence.
+
+Not included: OPL and other hardware drivers, Scream Tracker 3 and
+FastTracker 2 files, the DOS sample libraries, and Impulse Tracker's
+separate track view layout. Stereo samples keep both sides when a song is
+saved, but the SB16 mixer plays only the left one.
 
 For an offline mixer check, run `cargo run --locked -- --check <file.it>`
 with a song that starts audibly. The check renders a short passage,

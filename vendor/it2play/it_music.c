@@ -46,6 +46,11 @@ void (*DriverFixSamples)(void) = NULL;
 bool WAVRender_Flag = false;
 // ------------------------
 
+// IT Player for Mac: transport and tick hooks, defined in native/engine.c
+extern int32_t IT_Transport; // 0 = idle (only free notes), 1 = song, 2 = loop one pattern
+extern bool IT_OrderEntered(uint16_t order, uint16_t row);
+extern void IT_RowStarted(void);
+
 static bool FirstTimeInit = true;
 static uint8_t MIDIInterpretState, MIDIInterpretType; // 8bb: for MIDISendFilter()
 static uint16_t RandSeed1 = 0x1234, RandSeed2 = 0x5678;
@@ -1377,6 +1382,7 @@ static void PreInitCommand(hostChn_t *hc)
 			*/
 			if (ins->MIDIChn == 0 || ins->MIDIChn > 128)
 			{
+				hc->MIDIChn = 0; // IT Player for Mac: leave MIDI mode after a MIDI instrument
 				hc->Smp = ins->SmpNoteTable[hc->RawNote] >> 8;
 			}
 			else // 8bb: MIDI
@@ -1398,6 +1404,11 @@ static void PreInitCommand(hostChn_t *hc)
 	bool ChannelMuted = !!(Song.Header.ChnlPan[hc->HostChnNum] & 128);
 	if (ChannelMuted && !(hc->Flags & HF_FREEPLAY_NOTE) && (hc->Flags & HF_CHAN_ON))
 		((slaveChn_t *)hc->SlaveChnPtr)->Flags |= SF_CHN_MUTED;
+}
+
+void Music_PlayFreeNote(hostChn_t *hc) // IT Player for Mac: audition one note
+{
+	PreInitCommand(hc);
 }
 
 static void UpdateGOTONote(void) // Get offset
@@ -1508,6 +1519,9 @@ static void UpdateData(void)
 {
 	// 8bb: I only ported the logic for "Play Song" mode (mode=2)
 
+	if (IT_Transport == 0) // IT Player for Mac: let notes ring without a song
+		return;
+
 	Song.ProcessTick--;
 	Song.CurrentTick--;
 
@@ -1522,11 +1536,24 @@ static void UpdateData(void)
 			Song.RowDelayOn = false;
 
 			uint16_t NewRow = Song.ProcessRow + 1;
-			if (NewRow >= Song.NumberOfRows)
+			if (NewRow >= Song.NumberOfRows && IT_Transport == 2) // IT Player for Mac: play pattern
 			{
+				NewRow = Song.BreakRow;
+				Song.BreakRow = 0;
+			}
+			else if (NewRow >= Song.NumberOfRows)
+			{
+				int32_t Tries = 0;
 				uint16_t NewOrder = Song.ProcessOrder + 1;
 				while (true)
 				{
+					if (++Tries > 1024) // IT Player for Mac: the order list has no patterns
+					{
+						IT_Transport = 0;
+						Song.StopSong = true;
+						return;
+					}
+
 					if (NewOrder >= 256)
 					{
 						NewOrder = 0;
@@ -1556,10 +1583,13 @@ static void UpdateData(void)
 				Song.CurrentOrder = Song.ProcessOrder = NewOrder;
 				NewRow = Song.BreakRow;
 				Song.BreakRow = 0;
+				if (IT_OrderEntered(NewOrder, NewRow)) // IT Player for Mac: exports end here
+					return;
 			}
 
 			Song.CurrentRow = Song.ProcessRow = NewRow;
 			UpdateNoteData();
+			IT_RowStarted(); // IT Player for Mac
 		}
 		else
 		{

@@ -1,30 +1,18 @@
 use crate::{
-    app::{App, Browser, PAGE},
+    app::{App, View, command},
+    browser::{Browser, Kind, PAGE, Want},
+    fields::note,
     song::{Cell, Song},
 };
 use font8x8::legacy::BASIC_LEGACY;
 pub const W: usize = 640;
 pub const H: usize = 400;
 // IT_S.ASM PaletteDefs: camouflage, scaled from six-bit VGA primaries.
-const COLORS: [u32; 16] = [
+pub const COLORS: [u32; 16] = [
     0x000000, 0x7d5945, 0xb69679, 0xebebca, 0xb20055, 0xffff55, 0x459a49, 0x4d0c18, 0x205500,
     0x18752d, 0x399e75, 0xdfebe3, 0xa2a2a2, 0x8e1455, 0x59413d, 0x35312d,
 ];
 pub struct Screen(pub Vec<u32>);
-fn note(n: u8) -> String {
-    match n {
-        0..=119 => format!(
-            "{}{}",
-            [
-                "C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-"
-            ][n as usize % 12],
-            n / 12
-        ),
-        254 => "^^^".into(),
-        255 => "===".into(),
-        _ => "~~~".into(),
-    }
-}
 fn cell(c: Cell) -> String {
     let n = c.note.map(note).unwrap_or_else(|| "...".into());
     let ins = if c.instrument > 0 {
@@ -44,16 +32,12 @@ fn cell(c: Cell) -> String {
 fn locate(song: &Song, mut order: usize, mut row: i32) -> Option<(usize, usize)> {
     loop {
         let pat = *song.orders.get(order)? as usize;
-        let len = if pat == 254 {
-            0
-        } else {
-            song.patterns.get(pat).map_or(64, Vec::len) as i32
-        };
+        let len = if pat == 254 { 0 } else { song.rows(pat) as i32 };
         if row < 0 {
             order = order.checked_sub(1)?;
             let prev = song.orders[order] as usize;
             if prev != 254 {
-                row += song.patterns.get(prev).map_or(64, Vec::len) as i32;
+                row += song.rows(prev) as i32;
             }
         } else if row >= len {
             order += 1;
@@ -67,16 +51,16 @@ impl Screen {
     pub fn new() -> Self {
         Self(vec![0; W * H])
     }
-    fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, c: usize) {
+    pub fn rect(&mut self, x: usize, y: usize, w: usize, h: usize, c: usize) {
         for row in y..y + h {
             self.0[row * W + x..row * W + x + w].fill(COLORS[c])
         }
     }
-    fn text(&mut self, x: usize, y: usize, c: usize, t: &str) {
+    pub fn text(&mut self, x: usize, y: usize, c: usize, t: &str) {
         self.text_at(x, y * 8, c, t);
     }
-    fn text_at(&mut self, x: usize, py: usize, c: usize, t: &str) {
-        for (i, ch) in t.chars().take(80 - x).enumerate() {
+    pub fn text_at(&mut self, x: usize, py: usize, c: usize, t: &str) {
+        for (i, ch) in t.chars().take(80usize.saturating_sub(x)).enumerate() {
             let glyph = BASIC_LEGACY[if ch.is_ascii() { ch as usize } else { 63 }];
             for (dy, line) in glyph.into_iter().enumerate() {
                 for dx in 0..8 {
@@ -87,7 +71,7 @@ impl Screen {
             }
         }
     }
-    fn panel(&mut self, x: usize, y: usize, w: usize, h: usize, bg: usize) {
+    pub fn panel(&mut self, x: usize, y: usize, w: usize, h: usize, bg: usize) {
         let (x, y, w, h) = (x * 8, y * 8, w * 8, h * 8);
         let (a, b) = if bg == 2 { (3, 1) } else { (1, 3) };
         self.rect(x, y, w, h, bg);
@@ -96,7 +80,7 @@ impl Screen {
         self.rect(x + w - 1, y, 1, h, b);
         self.rect(x, y + h - 1, w, 1, b);
     }
-    fn value(&mut self, x: usize, y: usize, width: usize, t: &str) {
+    pub fn value(&mut self, x: usize, y: usize, width: usize, t: &str) {
         self.rect(x * 8 - 2, y * 8 - 1, width * 8 + 4, 10, 0);
         self.rect(x * 8 - 3, y * 8 - 2, width * 8 + 6, 1, 1);
         self.rect(x * 8 - 3, y * 8 - 2, 1, 12, 1);
@@ -108,41 +92,44 @@ impl Screen {
         let f = &a.frame;
         let s = &f.status;
         let song = &a.song;
-        let pat = song.patterns.get(s.pattern as usize);
-        let rows = pat.map_or(64, Vec::len);
         self.panel(0, 0, 80, 50, 2);
         self.text(
-            13,
+            12,
             0,
             0,
-            "IT Player for Mac  /  Unofficial .IT module player",
+            "IT Player for Mac  /  Unofficial .IT player and tracker",
         );
         self.text(1, 2, 0, "Song Name");
-        self.value(11, 2, 25, &song.title);
+        self.value(11, 2, 25, &song.title());
         self.text(1, 4, 0, "File Name");
-        self.value(11, 4, 25, &song.file);
+        let mark = if a.modified() { "*" } else { "" };
+        self.value(11, 4, 25, &format!("{mark}{}", song.file));
+        // The editor shows its own place in the song, playback shows the sound's.
+        let (order, pattern, row) = if a.view == View::Pattern && a.browser.is_none() {
+            let e = &a.editor;
+            (a.order_of(e.pattern), e.pattern, e.row)
+        } else {
+            (Some(s.order as usize), s.pattern as usize, s.row as usize)
+        };
+        let rows = song.rows(pattern);
         self.text(1, 6, 0, "    Order");
-        self.value(
-            11,
-            6,
-            7,
-            &format!("{:03}/{:03}", s.order, song.orders.len()),
-        );
+        let order = order.map_or("---".into(), |v| format!("{v:03}"));
+        self.value(11, 6, 7, &format!("{order}/{:03}", song.orders.len()));
         self.text(20, 6, 0, "Pattern");
         self.value(
             28,
             6,
             7,
-            &format!("{:03}/{:03}", s.pattern, song.patterns.len()),
+            &format!("{pattern:03}/{:03}", song.patterns.len()),
         );
         self.text(38, 6, 0, "Row");
-        self.value(42, 6, 7, &format!("{:03}/{:03}", s.row, rows));
+        self.value(42, 6, 7, &format!("{row:03}/{rows:03}"));
         self.text(38, 2, 0, "Speed/Tempo");
         self.value(50, 2, 7, &format!("{:03}/{:03}", s.speed, s.tempo));
-        self.text(38, 4, 0, "    Samples");
-        self.value(50, 4, 3, &format!("{:03}", song.samples.len() - 1));
-        self.text(55, 4, 0, "Ins");
-        self.value(59, 4, 3, &format!("{:03}", song.instruments));
+        self.text(38, 4, 0, "     Octave");
+        self.value(50, 4, 1, &a.editor.octave.to_string());
+        self.text(53, 4, 0, if song.instrument_mode() { "Ins" } else { "Smp" });
+        self.value(57, 4, 2, &format!("{:02}", a.current()));
         self.text(51, 6, 0, "Time");
         self.value(
             56,
@@ -173,18 +160,20 @@ impl Screen {
             a.message.clone()
         } else if let Some(w) = &song.warning {
             w.clone()
-        } else if a.player.is_some() {
+        } else if a.playing() {
             format!(
                 "Playing, Order: {}/{}, Pattern: {}, Row: {}/{}, {} voices",
                 s.order,
                 song.orders.len(),
                 s.pattern,
                 s.row,
-                rows,
+                song.rows(s.pattern as usize),
                 s.voices
             )
+        } else if a.view == View::Info {
+            "Stopped.  F5 or Space plays the song.  F2 edits.  F9 loads a module.".into()
         } else {
-            "Stopped.  F5 or Space plays the song.  F9 loads a module.".into()
+            "Stopped.  F1 shows the keys for this screen.".into()
         };
         self.text(
             1,
@@ -199,28 +188,65 @@ impl Screen {
         if let Some(b) = &a.browser {
             self.files(b)
         } else {
-            self.playback(a)
+            match a.view {
+                View::Info => self.playback(a),
+                View::Pattern => self.pattern(a),
+                View::Samples => self.samples(a),
+                View::Instruments => self.instruments(a),
+                View::Orders => self.orders(a),
+                View::Vars => self.vars(a),
+                View::Message => self.words(a),
+                View::Midi => self.midi(a),
+            }
+        }
+        for (i, (label, id)) in TABS.into_iter().enumerate() {
+            let here = match a.view {
+                View::Pattern => 2,
+                View::Samples => 3,
+                View::Instruments => 4,
+                View::Orders => 11,
+                View::Vars => 12,
+                _ => 0,
+            };
+            let on = id == command::FUNCTION + here && a.browser.is_none();
+            self.text(i * 8 + 1, 48, if on { 4 } else { 1 }, &label[..3]);
+            self.text(i * 8 + 4, 48, if on { 4 } else { 0 }, &label[3..])
         }
         if a.help {
-            self.panel(11, 13, 58, 26, 2);
-            self.panel(12, 14, 56, 24, 0);
-            for (i, t) in [
-                "IT Player for Mac   /   Playback keys",
-                "",
-                " F9           Load module     Cmd+O   Finder",
-                " F5           Play from start",
-                " F8           Stop            Space   Play / stop",
-                " Arrows       Select channel  PgUp/Dn Change bank",
-                " M or Alt+F9  Mute channel    S or Alt+F10  Solo",
-                " Double-click a channel to toggle mute.",
-                " Type in the file list to find a song by name.",
-                " Hold fn with F-keys on a Mac media keyboard.",
-                " Esc          Close this window",
-            ]
-            .iter()
-            .enumerate()
-            {
-                self.text(14, 16 + i * 2, if i == 0 { 5 } else { 3 }, t)
+            self.panel(5, 10, 70, 37, 2);
+            self.panel(6, 11, 68, 35, 0);
+            let (title, lines) = crate::help::page(a.view);
+            self.text(8, 12, 5, title);
+            for (i, t) in lines.iter().enumerate() {
+                self.text(8, 14 + i, 3, t)
+            }
+            if lines.len() < 20 {
+                let y = 15 + lines.len();
+                self.text(8, y, 5, "Everywhere");
+                for (i, t) in crate::help::GENERAL.iter().enumerate() {
+                    self.text(8, y + 2 + i, 3, t)
+                }
+            } else {
+                self.text(8, 37, 5, "Everywhere");
+                for (i, t) in crate::help::GENERAL.iter().take(7).enumerate() {
+                    self.text(8, 38 + i, 3, t)
+                }
+            }
+        }
+        if let Some(d) = &a.dialog {
+            let width = d.title.len().max(34) + 6;
+            let x = (80 - width) / 2;
+            self.panel(x, 21, width, 9, 2);
+            self.panel(x + 1, 22, width - 2, 7, 2);
+            self.text(x + 3, 24, 0, &d.title);
+            if let Some(t) = &d.text {
+                self.value(x + 3, 26, 10, t);
+                if !d.fresh {
+                    self.rect((x + 3 + t.len()) * 8, 26 * 8, 7, 8, 3)
+                }
+                self.text(x + 16, 26, 0, "Return    Esc");
+            } else {
+                self.text(x + 3, 26, 4, "Y  Yes     N  No     Esc  Cancel");
             }
         }
     }
@@ -256,9 +282,13 @@ impl Screen {
             if ch.sample > 0 {
                 self.text(6, y, fg, &note(ch.note));
                 self.text(11, y, fg, &format!("{:02}", ch.sample));
-                if let Some(name) = a.song.samples.get(ch.sample as usize) {
-                    self.text(16, y, fg, name)
-                }
+                let ins = s.instruments[i] as usize;
+                let name = if a.song.instrument_mode() && ins != 0 {
+                    a.song.instrument_name(ins)
+                } else {
+                    a.song.sample_name(ch.sample as usize)
+                };
+                self.text(16, y, fg, &name);
                 self.text(43, y, fg, &format!("{:03}", ch.volume));
                 self.text(
                     48,
@@ -328,10 +358,9 @@ impl Screen {
             let label = format!("{idx:03}");
             self.text_at(0, py, 2, &label);
             self.text_at(76, py, 2, &label);
-            let pattern = a.song.patterns.get(pat);
             for k in 0..8 {
                 let ch = start + k;
-                let c = pattern.map(|p| p[idx][ch]).unwrap_or_default();
+                let c = a.song.cell(pat, idx, ch);
                 let fg = if mask & (1 << ch) != 0 {
                     1
                 } else if c.note.is_some() {
@@ -361,25 +390,26 @@ impl Screen {
                 };
             }
         }
-        for (x, t) in [
-            (1, "F9 Load"),
-            (11, "F5 Play"),
-            (21, "F8 Stop"),
-            (31, "M Mute"),
-            (41, "S Solo"),
-            (51, "F1 Help"),
-        ] {
-            self.text(x, 48, 0, t)
-        }
-        self.text(62, 48, 1, "SB16 / CoreAudio");
     }
     fn files(&mut self, b: &Browser) {
-        self.text(1, 10, 0, "Load Module (F9)");
         self.text(
-            53,
+            1,
             10,
             0,
-            &format!("{:4} IT files", b.list.iter().filter(|e| !e.dir).count()),
+            match b.want {
+                Want::Module => "Load Module (F9)",
+                Want::Sample => "Load Sample",
+                Want::Instrument => "Load Instrument",
+            },
+        );
+        self.text(
+            60,
+            10,
+            0,
+            &format!(
+                "{:4} files",
+                b.list.iter().filter(|e| e.kind != Kind::Dir).count()
+            ),
         );
         let path = b.dir.to_string_lossy();
         self.value(
@@ -400,7 +430,7 @@ impl Screen {
             }
             let c = if sel {
                 5
-            } else if e.dir {
+            } else if e.kind == Kind::Dir {
                 10
             } else {
                 3
@@ -410,7 +440,7 @@ impl Screen {
                 66,
                 y,
                 c,
-                &if e.dir {
+                &if e.kind == Kind::Dir {
                     "     <DIR>".into()
                 } else {
                     format!("{:7} KiB", e.size.div_ceil(1024))
@@ -420,12 +450,32 @@ impl Screen {
         self.text(1, 46, 0, "Find:");
         self.text(7, 46, 4, &b.search);
         self.text(
+            14,
+            46,
             1,
-            48,
-            0,
-            "Enter Load    Backspace Parent    Cmd+O Finder    Esc Cancel",
+            if b.want == Want::Module {
+                "Return Load   Backspace Parent   Cmd+O Finder   Esc Cancel"
+            } else {
+                "Return Load   Space Listen   Backspace Parent   Esc Cancel"
+            },
         );
     }
+}
+/// The bar along the bottom, eight characters for each entry.
+const TABS: [(&str, i32); 10] = [
+    ("F1 Help", 101),
+    ("F2 Edit", 102),
+    ("F3 Smpl", 103),
+    ("F4 Inst", 104),
+    ("F5 Play", 105),
+    ("F8 Stop", 108),
+    ("F9 Load", 109),
+    ("F10Save", 110),
+    ("F11Ordr", 111),
+    ("F12Vars", 112),
+];
+pub fn tab_at(x: usize) -> Option<i32> {
+    TABS.get(x / 8).map(|t| t.1)
 }
 
 #[cfg(test)]
@@ -436,7 +486,7 @@ mod tests {
         let mut a = App::new();
         a.song.orders = vec![0, 254, 1];
         let row = [crate::song::Cell::default(); 64];
-        a.song.patterns = vec![vec![row; 64], vec![row; 32]];
+        a.song.patterns = vec![vec![row; 64].into(), vec![row; 32].into()];
         let last = a.song.patterns[0].len() as i32;
         assert_eq!(locate(&a.song, 0, last), Some((1, 0)));
         assert_eq!(locate(&a.song, 2, -1), Some((0, last as usize - 1)));

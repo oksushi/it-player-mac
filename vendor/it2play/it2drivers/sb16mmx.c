@@ -16,6 +16,9 @@
 static uint16_t MixVolume;
 static int32_t BytesToMix, *MixBuffer, MixTransferRemaining, MixTransferOffset;
 
+extern bool IT_Offline;
+extern void IT_Tick(uint32_t offset, uint32_t frames);
+
 // IT Player for Mac: observe the current tick without advancing the mixer.
 uint16_t SB16MMX_TickPhase(void)
 {
@@ -91,6 +94,11 @@ static void SB16MMX_MixSamples(void)
 				// -----------------------
 
 				sc->OldLeftVolume = sc->OldRightVolume = 0; // Current Volume = 0 for volume sliding.
+
+				// IT Player for Mac: a new note's ramp otherwise depends on the last
+				// voice in this slot, which differs between a mix and its stems.
+				if (IT_Offline)
+					sc->CurrVolL = sc->CurrVolR = 0;
 			}
 
 			if (sc->Flags & (SF_UPDATE_MIXERVOL | SF_NEW_NOTE | SF_LOOP_CHANGED | SF_PAN_CHANGED))
@@ -475,6 +483,7 @@ static void SB16MMX_Mix(int32_t numSamples, int16_t *audioOut) // 8bb: added thi
 		if (MixTransferRemaining == 0)
 		{
 			Update();
+			IT_Tick(numSamples - SamplesLeft, BytesToMix); // IT Player for Mac
 			SB16MMX_MixSamples();
 			MixTransferRemaining = BytesToMix;
 		}
@@ -514,7 +523,7 @@ static void SB16MMX_FixSamples(void)
 		{
 			*smp8Ptr++ = 0;
 			*smp8Ptr++ = 0;
-			return;
+			continue; // IT Player for Mac: still fix the samples after this one
 		}
 
 		int8_t byte1 = 0;

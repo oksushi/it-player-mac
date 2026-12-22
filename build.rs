@@ -27,7 +27,10 @@ fn main() {
         .file("native/window.m")
         .flag("-fobjc-arc")
         .compile("window");
+    cc::Build::new().file("native/midi.c").compile("midi");
     println!("cargo:rustc-link-lib=framework=AppKit");
+    println!("cargo:rustc-link-lib=framework=CoreFoundation");
+    println!("cargo:rustc-link-lib=framework=CoreMIDI");
     println!("cargo:rustc-link-lib=framework=CoreGraphics");
     println!("cargo:rustc-link-lib=framework=QuartzCore");
 }
