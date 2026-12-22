@@ -40,36 +40,81 @@ const HEIGHT: usize = 200;
 fn settle(v: &[i16], at: usize, reach: usize) -> usize {
     (at.saturating_sub(reach).max(1)..=at)
         .rev()
-        .find(|&i| i < v.len() && (v[i - 1] < 0) != (v[i] < 0))
+        .find(|&i| i < v.len() && v[i - 1].signum() != v[i].signum())
         .unwrap_or(at)
 }
-/// Places where the level jumps above what came just before.
+/// The sound split at these frequencies, so that a bass note that rings on
+/// does not hide the drums above it.
+const SPLITS: [f32; 3] = [150., 900., 4500.];
+fn bands(v: &[i16], rate: usize) -> [Vec<f32>; 4] {
+    let mut rest: Vec<f32> = v.iter().map(|&x| x as f32).collect();
+    let mut low = |hz: f32| {
+        let k = 1. - (-std::f32::consts::TAU * hz / rate as f32).exp();
+        // Two passes make the split steep enough.
+        let (mut a, mut b) = (0., 0.);
+        let band: Vec<f32> = rest
+            .iter_mut()
+            .map(|x| {
+                a += (*x - a) * k;
+                b += (*x - a - b) * k;
+                *x -= a + b;
+                a + b
+            })
+            .collect();
+        band
+    };
+    let [a, b, c] = SPLITS.map(&mut low);
+    [a, b, c, rest]
+}
+/// Places where one or more bands jump above what came just before.
 pub fn hits(v: &[i16], rate: usize, sense: usize) -> Vec<usize> {
     let hop = (rate / 200).max(8);
-    let level: Vec<f32> = v
-        .chunks(hop)
-        .map(|c| (c.iter().map(|&x| (x as f32).powi(2)).sum::<f32>() / c.len() as f32).sqrt())
+    let bands = bands(v, rate.max(1));
+    let levels = bands.each_ref().map(|b| -> Vec<f32> {
+        b.chunks(hop)
+            .map(|c| (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt())
+            .collect()
+    });
+    let top = |l: &[f32]| l.iter().copied().fold(0., f32::max);
+    let loudest = levels.iter().map(|l| top(l)).fold(0., f32::max);
+    // How many times louder each step is than the 25 ms before it, in
+    // doublings. Sounds near the floor count for little.
+    let rises = levels.each_ref().map(|l| -> Vec<f32> {
+        let floor = (top(l) * 0.05).max(loudest * 0.004) + 1.;
+        (0..l.len())
+            .map(|i| {
+                let before = top(&l[i.saturating_sub(5)..i]);
+                let now = top(&l[i..(i + 2).min(l.len())]);
+                ((now + floor) / (before + floor)).log2().max(0.)
+            })
+            .collect()
+    });
+    let rise: Vec<f32> = (0..rises[0].len())
+        .map(|i| rises.iter().map(|r| r[i]).sum::<f32>() / 4.)
         .collect();
-    let loudest = level.iter().copied().fold(0., f32::max);
-    let ratio = 1.2 + (9 - sense.clamp(1, 9)) as f32 * 0.3;
+    let least = 0.19 * 1.3f32.powi(9 - sense.clamp(1, 9) as i32);
     let mut points = vec![0];
     let mut last = 0;
-    for i in 1..level.len() {
-        let before = level[i.saturating_sub(4)..i].iter().sum::<f32>() / i.min(4) as f32;
+    for i in 1..rise.len() {
         // Sixty milliseconds keeps one drum from being found twice.
-        if level[i] < loudest * 0.05 || level[i] < before * ratio + 1. || i - last < 12 {
+        let around = &rise[i.saturating_sub(6)..(i + 7).min(rise.len())];
+        if rise[i] < least || rise[i] < top(around) || i - last < 12 {
             continue;
         }
         last = i;
-        // The hit starts somewhere in this window, where it first gets loud.
-        let start = i * hop;
-        let window = &v[start..(start + hop).min(v.len())];
-        let peak = window.iter().map(|x| x.unsigned_abs()).max().unwrap_or(0);
-        let first = window
-            .iter()
-            .position(|x| x.unsigned_abs() > peak / 4)
-            .unwrap_or(0);
-        points.push(settle(v, start + first, hop / 2).max(points[points.len() - 1] + 1));
+        // The hit starts where the band that jumped most first gets loud.
+        let band = (0..4)
+            .max_by(|&a, &b| rises[a][i].total_cmp(&rises[b][i]))
+            .unwrap();
+        let peak =
+            |r: std::ops::Range<usize>| bands[band][r].iter().fold(0f32, |m, x| m.max(x.abs()));
+        let from = i * hop;
+        let to = (from + 2 * hop).min(v.len());
+        let before = peak(from.saturating_sub(5 * hop)..from);
+        let loud = before + (peak(from..to) - before) * 0.25;
+        let first = bands[band][from..to].iter().position(|x| x.abs() > loud);
+        let at = settle(v, from + first.unwrap_or(0), hop / 2);
+        points.push(at.max(points[points.len() - 1] + 1));
     }
     points
 }
@@ -521,6 +566,20 @@ mod tests {
         assert_eq!(hits(&[1], 8363, 9), [0]);
         assert_eq!(equal(&v, 4), [0, 5512, 11025, 16537]);
         assert_eq!(equal(&[1, 2], 5), [0, 1]);
+    }
+    #[test]
+    fn finds_quiet_drums_over_a_loud_bass_note() {
+        let (drums, starts) = drums();
+        let v: Vec<i16> = drums
+            .iter()
+            .enumerate()
+            .map(|(i, &x)| (x as f32 / 8. + 18000. * (i as f32 * 0.0085).sin()) as i16)
+            .collect();
+        let found = hits(&v, 22050, 5);
+        assert_eq!(found.len(), 4, "{found:?}");
+        for (a, b) in found.iter().zip(&starts) {
+            assert!(a.abs_diff(*b) < 60, "{found:?}");
+        }
     }
     #[test]
     fn layout_keeps_the_rhythm_with_delays() {
