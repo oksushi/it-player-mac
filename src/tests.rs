@@ -306,6 +306,73 @@ fn samples_load_loop_and_renumber() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
+fn chopping_makes_slices_and_a_pattern_in_time() {
+    let mut a = blank();
+    a.press_key(f(3));
+    // Four clicks, evenly spaced, in a sample that spans 16 rows.
+    let mut pcm = vec![0i16; 16000];
+    for k in 0..4 {
+        for i in 0..1000 {
+            pcm[k * 4000 + i] = if i / 20 % 2 == 0 { 9000 } else { -9000 };
+        }
+    }
+    let mut s = crate::sample::Sample::default();
+    s.head[18] = 2;
+    let mut s = crate::sample::Sample::with(
+        s.head,
+        crate::sample::Pcm {
+            left: pcm.clone(),
+            right: None,
+        },
+    );
+    crate::song::put_name(&mut s.head[20..46], "Break");
+    a.edit(0, |song| *song.sample_mut(0) = s);
+    a.editor.channel = 3;
+    a.press_key(alt(b'k'));
+    assert_eq!(a.chop.as_ref().unwrap().points, [0, 4000, 8000, 12000]);
+    Screen::new().draw(&a);
+    a.press_key(at(code::RETURN));
+    assert_eq!(a.chop.as_ref().unwrap().points.len(), 5);
+    a.press_key(at(code::BACKSPACE));
+    a.press_key(alt(b'p'));
+    for c in b"32" {
+        a.press_key(ch(*c))
+    }
+    a.press_key(at(code::RETURN));
+    assert_eq!((a.view, a.editor.pattern), (View::Pattern, 1));
+    assert_eq!(
+        (a.song.rows(1), a.song.sample_name(3)),
+        (32, "Break 02".into())
+    );
+    let joined: Vec<i16> = a.song.samples[1..5]
+        .iter()
+        .flat_map(|s| s.pcm.left.clone())
+        .collect();
+    assert!(joined == pcm);
+    for (n, row) in [0, 8, 16, 24].into_iter().enumerate() {
+        let c = cell(&a, row, 3);
+        assert_eq!((c.note, c.instrument, c.effect), (Some(60), n as u8 + 2, 0));
+    }
+    // The samples and the pattern come and go together.
+    a.command(command::UNDO);
+    assert_eq!((a.song.samples.len(), a.song.patterns.len()), (1, 1));
+    // Undoing the sample itself while it is being chopped closes the chop.
+    a.press_key(f(3));
+    a.press_key(alt(b'k'));
+    a.command(command::UNDO);
+    Screen::new().draw(&a);
+    a.press_key(at(code::SPACE));
+    assert!(a.chop.is_none());
+    a.command(command::REDO);
+    // With instruments on, one instrument holds every slice.
+    a.press_key(f(3));
+    a.enable_instruments(true);
+    a.press_key(alt(b'k'));
+    a.press_key(alt(b'k'));
+    assert_eq!(a.song.instrument_name(2), "Break");
+    assert_eq!(a.song.instruments[1][0x40 + 63 * 2..][..2], [60, 5]);
+}
+#[test]
 fn envelope_points_stay_in_order() {
     let mut a = blank();
     a.press_key(f(4));

@@ -63,6 +63,7 @@ pub fn page(view: View) -> (&'static str, &'static [&'static str]) {
                 "Alt-O W       Save as ITS or WAV",
                 "Alt-D C       Delete the sample, clear its name",
                 "Alt-M H G I   Amplify, centre, reverse, invert",
+                "Alt-K         Chop into slices, as samples or a pattern",
                 "Alt-B L       Cut before or after the loop",
                 "Alt-E F       Resize with or without interpolation",
                 "Alt-Q A       8 or 16 bit, signed or unsigned",

@@ -1,6 +1,7 @@
 mod app;
 mod block;
 mod browser;
+mod chop;
 mod export;
 mod fields;
 mod help;

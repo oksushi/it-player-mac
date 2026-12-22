@@ -260,7 +260,27 @@ impl Screen {
             self.text(1, y, color, &format!("{:02}  {name:.26}", i + 1));
         }
     }
+    /// A waveform around the line `middle`, `half` pixels each way.
+    pub fn wave(&mut self, v: &[i16], left: usize, middle: usize, width: usize, half: usize) {
+        for x in 0..width {
+            let from = x * v.len() / width;
+            let to = ((x + 1) * v.len() / width).max(from + 1);
+            // Look at up to 64 places in each column, enough for the shape.
+            let step = ((to - from) / 64).max(1);
+            let (mut low, mut high) = (i16::MAX, i16::MIN);
+            for &v in v[from..to.min(v.len())].iter().step_by(step) {
+                low = low.min(v);
+                high = high.max(v);
+            }
+            let top = middle as i32 - high as i32 * half as i32 / 32768;
+            let bottom = middle as i32 - low as i32 * half as i32 / 32768;
+            self.rect(left + x, top as usize, 1, (bottom - top + 1) as usize, 10);
+        }
+    }
     pub fn samples(&mut self, a: &App) {
+        if let Some(c) = a.chop.as_ref().filter(|c| c.fits(a)) {
+            return self.chop(a, c);
+        }
         self.names(a, true);
         let head = a.head();
         self.form(33, 18, SAMPLE, &head, &a.form);
@@ -291,20 +311,7 @@ impl Screen {
         let sides = [Some(&s.pcm.left), s.pcm.right.as_ref()];
         let half = if s.pcm.right.is_some() { 21 } else { 43 };
         for (n, side) in sides.into_iter().flatten().enumerate() {
-            let middle = (36 * 8 + half + n * 44) as i32;
-            for x in 0..W {
-                let (from, to) = (x * len / W, ((x + 1) * len / W).max(x * len / W + 1));
-                // Look at up to 64 places in each column, enough for the shape.
-                let step = ((to - from) / 64).max(1);
-                let (mut low, mut high) = (i16::MAX, i16::MIN);
-                for &v in side[from..to.min(len)].iter().step_by(step) {
-                    low = low.min(v);
-                    high = high.max(v);
-                }
-                let top = middle - high as i32 * half as i32 / 32768;
-                let bottom = middle - low as i32 * half as i32 / 32768;
-                self.rect(X + x, top as usize, 1, (bottom - top + 1) as usize, 10);
-            }
+            self.wave(side, X, 36 * 8 + half + n * 44, W, half);
         }
         for (flag, at, color) in [(16, 52, 5), (32, 64, 13)] {
             if head[18] & flag != 0 {
