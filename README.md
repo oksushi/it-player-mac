@@ -2,8 +2,14 @@
 
 An unofficial macOS player and tracker for Impulse Tracker (.IT) music.
 Play a song and watch its notes and channel meters, or write one: edit
-patterns, samples, instruments and orders with the original's keys, then
-save it as an .IT file or take it to Ableton Live. It needs no DOS emulator.
+patterns, samples, instruments and orders with the original's keys, chop
+loops, and make sounds with a built-in synthesizer. Then save it as an .IT
+file or take it to Ableton Live. It needs no DOS emulator.
+
+**[Download the latest version](https://github.com/oksushi/it-player-mac/releases/latest)**
+for M-series Macs running macOS 11 or later. The app is not notarized, so
+follow [Apple's steps](https://support.apple.com/en-us/102445) to open it the
+first time.
 
 See the [IT Player for Mac wiki](https://github.com/oksushi/it-player-mac/wiki)
 for installation instructions, illustrated tutorials and example files.
@@ -66,8 +72,8 @@ oscillators and noise through its ladder filter. Pick a preset with the
 arrows, play it on the note keys, and press **Tab** to change its settings.
 **Alt-Y** again turns it into an instrument with a sample for each octave, or
 into one sample when the song has no instruments. The result is ordinary .IT
-data, so it plays in any tracker. The synthesizer's settings are not saved
-with the song.
+data. The synthesizer's settings are not saved with the song. The wiki has a
+[walkthrough](https://github.com/oksushi/it-player-mac/wiki/Synthesizing-a-sound).
 
 Press **Return** in the sample or instrument list to load WAV, AIFF, ITS
 and ITI files, or to look inside another .IT file and take a sound from it.
