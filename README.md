@@ -5,6 +5,9 @@ Play a song and watch its notes and channel meters, or write one: edit
 patterns, samples, instruments and orders with the original's keys, then
 save it as an .IT file or take it to Ableton Live. It needs no DOS emulator.
 
+See the [IT Player for Mac wiki](https://github.com/oksushi/it-player-mac/wiki)
+for installation instructions, illustrated tutorials and example files.
+
 ## Build and play
 
 Use a recent stable Rust toolchain, Python 3 and the Xcode Command Line
