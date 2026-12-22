@@ -44,6 +44,8 @@ pub enum Ask {
     CopyInstrument,
     Instruments,
     Host(usize),
+    Slices,
+    SliceRows,
 }
 pub struct Dialog {
     pub title: String,
@@ -131,6 +133,7 @@ pub struct App {
     pub editor: Editor,
     pub form: Form,
     pub sample: usize,
+    pub chop: Option<crate::chop::Chop>,
     pub instrument: usize,
     /// General, volume, panning, pitch
     pub tab: usize,
@@ -242,6 +245,7 @@ impl App {
             editor: Default::default(),
             form: Default::default(),
             sample: 0,
+            chop: None,
             instrument: 0,
             tab: 0,
             lower: false,
@@ -430,6 +434,7 @@ impl App {
         self.saved = self.revision;
         self.saved_mute = self.muted;
         self.held.clear();
+        self.chop = None;
         self.player = None;
         self.rest();
         self.editor.pattern = self.frame.status.pattern as usize;
@@ -631,15 +636,22 @@ impl App {
         };
         match found {
             Ok(s) => {
-                if self.ensure()
-                    && let Some(p) = &self.player
-                {
-                    p.audition(&s, self.spare());
+                if self.hear(&s) {
                     self.say("Playing at C-5.")
                 }
             }
             Err(e) => self.say(e),
         }
+    }
+    /// Play a sample that need not be in the song.
+    pub fn hear(&mut self, s: &sample::Sample) -> bool {
+        if self.ensure()
+            && let Some(p) = &self.player
+        {
+            p.audition(s, self.spare());
+            return true;
+        }
+        false
     }
     fn import(&mut self, want: Want, path: &Path) {
         let data = match song::read_file(path) {
@@ -1097,6 +1109,7 @@ impl App {
             self.help = false;
             self.form.off();
             self.typed.clear();
+            self.chop = None;
             self.merge = 0;
             self.view = view;
         }
@@ -1158,6 +1171,7 @@ impl App {
                     self.say("A pattern can have 1 to 200 rows.")
                 }
             }
+            Ask::Slices | Ask::SliceRows => self.chop_answer(ask, value),
             Ask::BlockVolume => self.amplify_block(value.min(200)),
             _ => self.sample_answer(ask, value),
         }
@@ -1449,6 +1463,7 @@ impl App {
         match self.view {
             View::Pattern => self.pattern_click(px, py, true),
             View::Instruments => self.envelope_drag(px, py),
+            View::Samples => self.chop_drag(px),
             _ => {}
         }
     }

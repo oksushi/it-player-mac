@@ -50,6 +50,13 @@ block, Option-C copies and Option-P pastes. Shift with the arrows or a
 mouse drag also marks. While a song plays the cursor follows it, so notes
 are recorded as you play them. Control-F turns that off.
 
+To chop a loop, select it in the sample list (**F3**) and press **Alt-K**.
+The app finds the hits; **-** and **+** change how many, **Alt-E** cuts equal
+slices, and double-clicking the waveform adds a cut that you can drag. Then
+**Alt-K** turns the slices into samples, or **Alt-P** also writes a pattern
+that plays the loop in time with the song. When the song uses instruments, the
+slices are also laid out on the keys of a new one, from C-5 up.
+
 Press **Return** in the sample or instrument list to load WAV, AIFF, ITS
 and ITI files, or to look inside another .IT file and take a sound from it.
 

@@ -360,6 +360,9 @@ impl App {
 
     // Samples (F3)
     pub fn samples_key(&mut self, k: &Key) {
+        if self.chop_ok() {
+            return self.chop_key(k);
+        }
         let i = self.sample;
         if k.alt() && k.lower() != 0 && self.sample_command(k) {
             return;
@@ -448,6 +451,7 @@ impl App {
                     )
                 }
             }
+            b'k' => self.start_chop(),
             b'g' => self.on_sample(|s| {
                 s.reverse();
                 true
@@ -1103,6 +1107,9 @@ impl App {
     }
 
     pub fn list_click(&mut self, px: usize, py: usize, double: bool) {
+        if self.view == View::Samples && self.chop_ok() {
+            return self.chop_click(px, py, double);
+        }
         let (x, y) = (px / 8, py / 8);
         let row = y.wrapping_sub(TOP);
         let fields = match self.view {
