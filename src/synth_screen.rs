@@ -17,8 +17,10 @@ pub struct Synth {
     preset: usize,
     /// The note last played, by its place in `ROOTS`
     zone: usize,
-    /// What was last rendered, and from what
-    made: Option<(Patch, usize, Sample)>,
+    /// What the notes in `made` were rendered from
+    from: Patch,
+    /// The sample for each of `ROOTS`, once it has been needed
+    made: [Option<Sample>; ROOTS.len()],
 }
 impl Default for Synth {
     fn default() -> Self {
@@ -27,8 +29,15 @@ impl Default for Synth {
             patch: synth::preset(0),
             preset: 0,
             zone: 3,
-            made: None,
+            from: synth::preset(0),
+            made: Default::default(),
         }
+    }
+}
+impl Synth {
+    /// The sample for the note that is shown
+    fn shown(&self) -> Option<&Sample> {
+        self.made[self.zone].as_ref()
     }
 }
 /// The slot past the end of the list, for sounds that are not in the song
@@ -44,15 +53,18 @@ impl App {
     /// Render the note that is shown, unless it is up to date.
     pub fn render_synth(&mut self) {
         let s = &mut self.synth;
-        if !s.open
-            || s.made
-                .as_ref()
-                .is_some_and(|(p, z, _)| *p == s.patch && *z == s.zone)
-        {
+        if !s.open {
             return;
         }
-        let sample = synth::sample(&s.patch, ROOTS[s.zone]);
-        s.made = Some((s.patch, s.zone, sample));
+        // The name makes no difference to the sound.
+        if s.from[26..] != s.patch[26..] {
+            s.made = Default::default();
+            s.from = s.patch;
+        }
+        if s.shown().is_some() {
+            return;
+        }
+        s.made[s.zone] = Some(synth::sample(&s.patch, ROOTS[s.zone]));
         self.dirty = true;
     }
     /// Play the patch while a key is down. It has one voice.
@@ -63,10 +75,10 @@ impl App {
         if !self.ensure() {
             return;
         }
-        let (Some(p), Some((patch, _, sample))) = (&self.player, &self.synth.made) else {
+        let (Some(p), Some(sample)) = (&self.player, self.synth.shown()) else {
             return;
         };
-        p.lend(sample, &synth::trial(patch, self.song.tempo()));
+        p.lend(sample, &synth::trial(&self.synth.from, self.song.tempo()));
         let n = Note {
             channel: self.spare(),
             note: key,
@@ -78,7 +90,7 @@ impl App {
     }
     /// The note that ends a trial note, if it needs one.
     pub fn end_synth(&self) -> Option<u8> {
-        let (.., s) = self.synth.made.as_ref()?;
+        let s = self.synth.shown()?;
         if self.song.instrument_mode() {
             Some(255)
         } else {
@@ -165,6 +177,10 @@ impl App {
             ))
         }
     }
+    #[cfg(test)]
+    pub fn synth_made(&self) -> [bool; ROOTS.len()] {
+        self.synth.made.each_ref().map(Option::is_some)
+    }
     pub fn synth_click(&mut self, px: usize, py: usize) {
         let (x, y) = (px / 8, py / 8);
         if x < FIELDS {
@@ -198,7 +214,7 @@ impl Screen {
             let name = synth::name(&synth::preset(i));
             self.text(44, LIST + i, if on { 5 } else { 3 }, &name)
         }
-        if let Some((_, zone, sample)) = &s.made {
+        if let Some(sample) = s.shown() {
             let v = &sample.pcm.left;
             self.text(
                 43,
@@ -206,7 +222,7 @@ impl Screen {
                 0,
                 &format!(
                     "{}   {:.2} s{}",
-                    note(ROOTS[*zone]),
+                    note(ROOTS[s.zone]),
                     v.len() as f64 / synth::RATE as f64,
                     if sample.head[18] & 16 != 0 {
                         ", loops from the line"

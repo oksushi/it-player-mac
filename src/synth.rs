@@ -267,9 +267,9 @@ impl Ladder {
         let held = self.output;
         let w = TAU * hz * dt;
         let slope = |v: &[f64; 4]| {
-            let s = v.map(bend);
-            let first = bend(x - feedback * (v[3] - held));
-            [first - s[0], s[0] - s[1], s[1] - s[2], s[2] - s[3]].map(|d| d * w)
+            let first = x - feedback * (v[3] - held);
+            let s = [first, v[0], v[1], v[2], v[3]].map(bend);
+            std::array::from_fn(|i| (s[i] - s[i + 1]) * w)
         };
         // Fourth order Runge-Kutta keeps the feedback in tune.
         let v = self.stage;
@@ -328,17 +328,21 @@ fn cents(ratio: f64) -> f64 {
 /// shortest that is within a cent, or else the closest. Detuned oscillators
 /// always stay apart, since a loop without their beating sounds dead.
 fn fit(ratios: &[f64], hz: f64, least: f64) -> (usize, Vec<f64>) {
+    let mut order: Vec<usize> = (0..ratios.len()).collect();
+    order.sort_by(|&a, &b| ratios[a].total_cmp(&ratios[b]));
     let mut best = (f64::MAX, 0, vec![]);
     for n in (least * hz).ceil() as usize..=(4. * hz) as usize {
         let mut cycles: Vec<f64> = ratios.iter().map(|r| (n as f64 * r).round()).collect();
         if cycles.contains(&0.) {
             continue;
         }
-        for i in 0..ratios.len() {
-            for j in 0..ratios.len() {
-                if cycles[i] == cycles[j] && cents(ratios[i] / ratios[j]) > 0.5 {
-                    cycles[i] += 1.;
-                }
+        // From the lowest up, so that raising one cannot land it on another.
+        for pair in order.windows(2) {
+            let (low, high) = (pair[0], pair[1]);
+            if cents(ratios[high] / ratios[low]) > 0.5 {
+                cycles[high] = cycles[high].max(cycles[low] + 1.);
+            } else {
+                cycles[high] = cycles[high].max(cycles[low]);
             }
         }
         let off = cycles
@@ -355,6 +359,27 @@ fn fit(ratios: &[f64], hz: f64, least: f64) -> (usize, Vec<f64>) {
     }
     let (_, n, cycles) = best;
     ((n as f64 * RATE as f64 / hz).round() as usize, cycles)
+}
+
+/// How many samples the end of a loop is faded into what came before it
+const JOIN: usize = 2048;
+/// How much sooner to end, up to `most`, for the last `join` samples to look
+/// the most like those before `lead`
+fn in_step(v: &[f64], lead: usize, join: usize, most: usize) -> usize {
+    let before = &v[lead - join..lead];
+    let like = |early: usize| {
+        let end = &v[v.len() - early - join..v.len() - early];
+        let (mut both, mut power) = (0., 1e-30);
+        for (a, b) in before.iter().zip(end) {
+            both += a * b;
+            power += b * b;
+        }
+        both / f64::sqrt(power)
+    };
+    (0..=most)
+        .map(|early| (early, like(early)))
+        .fold((0, f64::MIN), |m, x| if x.1 > m.1 { x } else { m })
+        .0
 }
 
 /// The sound at one note, and where it loops if it is held.
@@ -408,6 +433,10 @@ pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
     let sweep = p[at::SWEEP] as i8 as f64 / 12.;
     let dt = 1. / (RATE * OVER) as f64;
     let mut seed = 0x2545_F491u32;
+    // The loop ends on the same noise that led up to it, so that the two match
+    // where they are joined. The first half is for the filter to settle.
+    let again = (2 * JOIN).min(lead).min(length);
+    let mut kept = seed;
     let mut ladder = Ladder::default();
     let mut fast = Vec::with_capacity((lead + length) * OVER);
     for i in 0..lead + length {
@@ -415,6 +444,12 @@ pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
         let cutoff = (20. * ((octaves + amount * e) * LN_2).exp()).clamp(10., 18000.);
         // The sweep ends in tune, wherever the contour comes to rest.
         let bend = ((e - filter.sustain) * sweep * LN_2).exp() / OVER as f64;
+        if held && i == lead - again {
+            kept = seed;
+        }
+        if held && i == lead + length - again {
+            seed = kept;
+        }
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
@@ -435,8 +470,14 @@ pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
         *v *= loudness.at(i as f64 / RATE as f64);
     }
     if held {
-        // The oscillators already meet. This joins noise and a singing filter.
-        let join = 2048.min(length).min(lead);
+        // The oscillators and noise already meet. A filter singing by itself
+        // is free to loop wherever its own wave does.
+        let join = JOIN.min(length).min(lead);
+        if osc.is_empty() {
+            let early = in_step(&out, lead, join, (RATE / 20).min(length - join));
+            out.truncate(out.len() - early);
+        }
+        let length = out.len() - lead;
         for i in 0..join {
             let k = (i + 1) as f64 / join as f64;
             let (end, before) = (lead + length - join + i, lead - join + i);
@@ -637,6 +678,32 @@ mod tests {
         }
     }
     #[test]
+    fn held_noise_and_a_singing_filter_loop_at_a_steady_level() {
+        let mut noise = plain();
+        noise[at::OSC[0] + 4] = 0;
+        noise[at::NOISE] = 100;
+        let mut sing = plain();
+        sing[at::OSC[0] + 4] = 0;
+        (sing[at::CUTOFF], sing[at::EMPHASIS]) = (60, 100);
+        // A decay before the loop gives it time to build up to its full level.
+        put16(&mut sing, at::FILTER + 2, 1000);
+        sing[at::FILTER + 4] = 99;
+        for (p, cutoffs) in [(noise, [60, 100]), (sing, [57, 63])] {
+            for cutoff in cutoffs {
+                let mut p = p;
+                p[at::CUTOFF] = cutoff;
+                let (v, start) = render(&p, 60);
+                let v = &v[start.unwrap()..];
+                let level = |v: &[i16]| {
+                    let sum: f64 = v.iter().map(|&x| (x as f64).powi(2)).sum();
+                    10. * (sum / v.len() as f64).log10()
+                };
+                let join = level(&v[v.len() - JOIN * 3 / 4..v.len() - JOIN / 4]);
+                assert!((join - level(v)).abs() < 1.5, "{cutoff}: {join}");
+            }
+        }
+    }
+    #[test]
     fn detuned_oscillators_never_merge() {
         for root in ROOTS {
             let hz = 440. * 2f64.powf((root as f64 - 69.) / 12.);
@@ -644,6 +711,15 @@ mod tests {
             let (length, cycles) = fit(&[1., near, 0.5], hz, 0.25);
             assert!(length <= 4 * RATE + 1000);
             assert!(cycles[0] != cycles[1] && cycles[2] > 0.);
+        }
+        // Whichever order they come in
+        let near = |c: f64| 2f64.powf(c / 1200.);
+        for c in [[6., 3., 0.], [-12., -6., -7.], [3., 0., 6.]] {
+            let (_, cycles) = fit(&c.map(near), 32.7, 0.25);
+            for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+                assert_eq!(c[i] > c[j], cycles[i] > cycles[j], "{c:?} {cycles:?}");
+                assert!(cycles[i] != cycles[j], "{c:?} {cycles:?}");
+            }
         }
         // An octave needs no long loop.
         assert!(fit(&[1., 0.5], 261.6, 0.25).0 < RATE / 2);
