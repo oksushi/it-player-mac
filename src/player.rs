@@ -52,7 +52,18 @@ pub const START: u8 = 4;
 pub const STOP: u8 = 5;
 pub const ROW: u8 = 6;
 pub const END: u8 = 7;
-/// A note, clock or row from the replayer. `midi` is 1-16 when the instrument
+/// Where a sounding note is now: `velocity` is its level and `sample` its pan,
+/// both 0-127, and `row` its distance from `note` in 1/256 semitones, signed.
+/// Before a new note `instrument` is 1 and `program` is the velocity to strike
+/// with when the level is sent as well.
+pub const VOICE: u8 = 8;
+/// A filter macro: `note` is 0 for cutoff or 1 for resonance.
+pub const FILTER: u8 = 9;
+/// Up to 8 bytes of a Zxx macro from `velocity` on. `note` is the count, plus
+/// 128 when more follow.
+pub const BYTES: u8 = 10;
+/// A note, clock or row from the replayer. Notes that sound together differ in
+/// `row` when they start, and in `bank` as they change and end. `midi` is 1-16 when the instrument
 /// itself is routed to MIDI and 0 when the note also sounds in the mixer.
 #[derive(Clone, Copy, Pod, Zeroable, Debug)]
 #[repr(C)]
@@ -937,6 +948,154 @@ mod tests {
         listen(&mut e, 100);
         assert_eq!(pitch(&listen(&mut e, 5)), 67.);
         e.play(Mode::Stop, 0, 0, 0);
+
+        // Slides, vibrato, volume and macros, from an instrument that plays
+        // over MIDI and from one that sounds here.
+        edit(&mut e, &mut song, |s| {
+            let mut macros = vec![0; crate::song::MIDI_SIZE];
+            macros[9 * 32..][..7].copy_from_slice(b"F0F000z");
+            macros[10 * 32..][..5].copy_from_slice(b"Bc01z");
+            macros[25 * 32..][..29].copy_from_slice(b"F0 7E 7F 09 01 00 11 22 33 F7");
+            s.midi = Arc::new(macros);
+        });
+        /// Row, note, effect letter, its value, volume
+        type Step = (usize, Option<u8>, u8, u8, Option<u8>);
+        for (number, midi) in [(3, 5), (1, 0)] {
+            // Each note of a chord is a voice of its own.
+            edit(&mut e, &mut song, |s| {
+                let p = s.pattern_mut(0);
+                *p = vec![[Cell::default(); 64]; 64];
+                for ch in [2, 3] {
+                    (p[0][ch].note, p[0][ch].instrument) = (Some(46 + ch as u8), number);
+                    p[2][ch].note = Some(254);
+                }
+            });
+            e.play(Mode::Pattern, 0, 0, 0);
+            let (_, _, pair) = renders(&mut e, 40);
+            e.play(Mode::Stop, 0, 0, 0);
+            renders(&mut e, 2);
+            let of = |kind: u8| pair.iter().filter(move |e| e.kind == kind && e.host >= 2);
+            let mut on: Vec<u16> = of(ON).map(|e| e.row).collect();
+            let mut off: Vec<u16> = of(OFF).map(|e| e.bank).collect();
+            on.sort();
+            off.sort();
+            assert!(
+                on.len() == 2 && on[0] != on[1] && on == off,
+                "{on:?} {off:?}"
+            );
+            // Rows of effects as letters, from a C-4 on the first
+            let mut run = |rows: &[Step]| {
+                edit(&mut e, &mut song, |s| {
+                    let p = s.pattern_mut(0);
+                    *p = vec![[Cell::default(); 64]; 64];
+                    (p[0][2].note, p[0][2].instrument) = (Some(48), number);
+                    for &(row, note, effect, param, volume) in rows {
+                        let c = &mut p[row][2];
+                        c.note = note.or(c.note);
+                        (c.effect, c.param) = (effect - b'@', param);
+                        c.volume = volume.or(c.volume);
+                    }
+                });
+                e.play(Mode::Pattern, 0, 0, 0);
+                let (_, _, events) = renders(&mut e, 80);
+                e.play(Mode::Stop, 0, 0, 0);
+                renders(&mut e, 2);
+                assert!(
+                    events
+                        .iter()
+                        .filter(|e| e.kind >= VOICE)
+                        .all(|e| e.midi == midi)
+                );
+                events
+            };
+            let voices = |events: &[Event]| -> Vec<(f32, u8)> {
+                let v = events.iter().filter(|e| e.kind == VOICE);
+                v.map(|e| (f32::from(e.row as i16) / 256., e.velocity))
+                    .collect()
+            };
+            // A slide of 7 semitones, a quarter of one a tick, five ticks a row
+            let g = |row, note| (row, note, b'G', 4, None);
+            let events = run(&[
+                g(1, Some(55)),
+                g(2, None),
+                g(3, None),
+                g(4, None),
+                g(5, None),
+                g(6, None),
+            ]);
+            assert_eq!(events.iter().filter(|e| e.kind == ON).count(), 1);
+            let start = events.iter().position(|e| e.kind == ON).unwrap();
+            assert_eq!(
+                (events[start - 1].kind, events[start - 1].instrument),
+                (VOICE, 1)
+            );
+            let v = voices(&events);
+            assert_eq!(v[0].0, 0.);
+            assert!(v.windows(2).all(|w| w[1].0 >= w[0].0), "{v:?}");
+            assert!((v.last().unwrap().0 - 7.).abs() < 0.02, "{v:?}");
+            assert!(v.len() > 20, "{v:?}");
+            // One voice from its start to its end, however far it slid
+            let id = events[start].row;
+            assert!(
+                events
+                    .iter()
+                    .filter(|e| e.kind == VOICE)
+                    .all(|e| e.bank == id)
+            );
+            assert_eq!(id, events[start - 1].bank);
+            // Vibrato goes both ways.
+            let v = voices(&run(&[
+                (1, None, b'H', 0x88, None),
+                (2, None, b'H', 0, None),
+            ]));
+            let (low, high) = v
+                .iter()
+                .fold((0f32, 0f32), |m, x| (m.0.min(x.0), m.1.max(x.0)));
+            assert!(low < -0.1 && high > 0.1 && high < 2., "{low} {high}");
+            // Down from full, and up from nothing
+            let v = voices(&run(&[
+                (1, None, b'D', 0x04, None),
+                (2, None, b'D', 0x04, None),
+            ]));
+            assert_eq!(v[0].1, 127);
+            assert!((40..70).contains(&v.last().unwrap().1), "{v:?}");
+            let events = run(&[(0, None, b'D', 0x40, Some(0)), (1, None, b'D', 0x40, None)]);
+            let v = voices(&events);
+            assert!(v[0].1 == 0 && v.last().unwrap().1 > 60, "{v:?}");
+            let first = events.iter().find(|e| e.kind == VOICE).unwrap();
+            assert!(first.program > 60, "{first:?}");
+            // The global volume reaches notes that are sounding.
+            let v = voices(&run(&[(2, None, b'V', 64, None)]));
+            assert!((60..68).contains(&v.last().unwrap().1), "{v:?}");
+            // The filter, then a controller of the song's own, then exclusive
+            let events = run(&[
+                (1, None, b'Z', 0x30, None),
+                (2, None, b'S', 0xF1, None),
+                (3, None, b'Z', 0x41, None),
+                (4, None, b'Z', 0x80, None),
+            ]);
+            let sent: Vec<_> = events.iter().filter(|e| e.kind > VOICE).collect();
+            assert_eq!(
+                (sent[0].kind, sent[0].note, sent[0].velocity),
+                (FILTER, 0, 0x30)
+            );
+            let channel = if midi == 0 { 2 } else { midi - 1 };
+            assert_eq!(
+                (
+                    sent[1].kind,
+                    sent[1].note,
+                    sent[1].velocity,
+                    sent[1].sample,
+                    sent[1].instrument
+                ),
+                (BYTES, 3, 0xB0 | channel, 1, 0x41)
+            );
+            assert_eq!(
+                (sent[2].note, sent[2].velocity, sent[3].note),
+                (8 | 128, 0xF0, 2)
+            );
+            assert_eq!(sent.len(), 4);
+        }
 
         // An order list without patterns must stop rather than hang.
         edit(&mut e, &mut song, |s| s.orders = vec![254, 254]);

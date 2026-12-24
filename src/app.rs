@@ -150,7 +150,7 @@ pub struct App {
     pub caret: usize,
     pub midi: Arc<Midi>,
     pub midi_ok: bool,
-    pub settings: [u8; 4],
+    pub settings: [u8; midi::DEFAULTS.len()],
 
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -221,7 +221,7 @@ pub fn last() -> Option<PathBuf> {
 impl App {
     pub fn new() -> Self {
         let song = Song::parse(DEMO, "DEMO.IT".into()).unwrap();
-        let mut settings = [0; 4];
+        let mut settings = midi::DEFAULTS;
         if let Ok(text) = fs::read_to_string(preference("midi")) {
             for (s, v) in settings.iter_mut().zip(text.split_whitespace()) {
                 *s = v.parse().unwrap_or(0)
@@ -291,12 +291,24 @@ impl App {
     pub fn apply_settings(&mut self) {
         self.midi.out.store(self.settings[0], Relaxed);
         self.midi.clock.store(self.settings[1] != 0, Relaxed);
-        if self.settings[0] == midi::OUT_OFF {
-            self.midi.silence()
+        self.midi.bend.store(self.settings[4], Relaxed);
+        self.midi
+            .volume
+            .store([0, 11, 7][self.settings[5].min(2) as usize], Relaxed);
+        self.midi.pan.store(self.settings[6] != 0, Relaxed);
+        self.midi.macros.store(self.settings[7] != 0, Relaxed);
+        self.midi.mpe.store(self.settings[8], Relaxed);
+        if self.settings[8] != 0 && self.midi_ok {
+            self.midi.open_mpe();
         }
     }
-    pub fn change_settings(&mut self, settings: [u8; 4]) {
+    pub fn change_settings(&mut self, settings: [u8; midi::DEFAULTS.len()]) {
         let listen = settings[2] != self.settings[2];
+        // Put controllers back while the settings that sent them still hold.
+        let sending = |s: &[u8]| [&s[..1], &s[4..]].concat();
+        if sending(&settings) != sending(&self.settings) {
+            self.midi.silence()
+        }
         self.settings = settings;
         self.apply_settings();
         if listen && self.midi_ok {

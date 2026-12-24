@@ -108,9 +108,48 @@ effects are in the audio but not in the MIDI file.
 
 - send notes from every channel, or only from instruments that have a MIDI
   channel set on F4. Those play in Live and stay silent in the tracker
+- send slides, vibrato, arpeggio and pitch envelopes as pitch bend
+- send volume slides, tremolo, volume envelopes and fades as expression
+  (CC11) or volume (CC7), and pan and the filter as CC10, CC74 and CC71
+- send your own MIDI messages with Zxx macros
 - send MIDI clock, so that Live can follow the tracker's tempo
 - play and record from a MIDI keyboard or from a track in Live
 - start and stop the tracker with Live's transport
+
+Set the same **pitch bend range** in the tracker and in the instrument that
+plays. Most start at 2 semitones. The tracker also asks for its range with the
+standard message, which many hardware synthesizers obey. A slide that goes past
+the range carries on from a new note, so it still arrives in tune.
+
+Bends and controllers move every note on a MIDI channel, so they follow its
+newest note. Give instruments that slide a channel of their own, or use MPE. A note that
+gets louder than it began is held at its first level, unless it starts from
+zero or its first row slides the volume up.
+
+**MPE** lets each note of a chord slide, fade and open its filter alone. Set
+*MPE for channel* to an instrument's MIDI channel, or to All. Those notes go to
+a second port called *Impulse Tracker MPE*. In Live's MIDI settings, turn on
+Track and MPE for that port, and choose it as the track's input with all
+channels. The bend range is then always 48 semitones. Volume goes out as the
+pressure of each note and filter cutoff as its slide (CC74). Pan and resonance
+are not sent. The port carries one instrument at a time, with up to 15 notes
+before they have to share.
+
+A macro is a line of hexadecimal bytes. `c` is the channel, `z` the value of
+Zxx, `n` the note and `v` its velocity. SF1 in a pattern picks the macro SF1
+for the Zxx that follow in that channel. For example:
+
+| Macro | Zxx becomes |
+| --- | --- |
+| `Bc01z` | Modulation wheel |
+| `Bc40z` | Sustain pedal |
+| `Dcz` | Channel pressure |
+| `Acnz` | Pressure on the sounding note |
+| `Ccz` | Program change |
+| `F0...F7` | A system exclusive message |
+
+Songs can carry macros of their own. Turn off **Send Zxx macros** if you do not
+want a song to change settings on your equipment.
 
 In Live, enable the port for Track or Sync in the MIDI settings. The
 tracker sends clock but does not follow the tempo of incoming clock. The

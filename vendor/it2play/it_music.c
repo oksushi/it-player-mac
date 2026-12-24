@@ -50,6 +50,7 @@ bool WAVRender_Flag = false;
 extern int32_t IT_Transport; // 0 = idle (only free notes), 1 = song, 2 = loop one pattern
 extern bool IT_OrderEntered(uint16_t order, uint16_t row);
 extern void IT_RowStarted(void);
+extern void IT_Macro(hostChn_t *hc, slaveChn_t *sc, const char *macro);
 
 static bool FirstTimeInit = true;
 static uint8_t MIDIInterpretState, MIDIInterpretType; // 8bb: for MIDISendFilter()
@@ -269,6 +270,9 @@ void MIDITranslate(hostChn_t *hc, slaveChn_t *sc, uint16_t Input)
 
 	if (Input/32 >= 9+16+128) // 8bb: added protection, just in case
 		return;
+
+	if (hc != NULL && Input >= 9*32) // IT Player for Mac: Zxx also goes to MIDI out
+		IT_Macro(hc, sc, &MIDIDataArea[Input]);
 
 	uint8_t MIDIData = 0;
 	uint8_t CharsParsed = 0;
