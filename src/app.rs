@@ -160,7 +160,7 @@ pub struct App {
     saved: u64,
     saved_mute: u64,
     backed_up: HashSet<PathBuf>,
-    held: Vec<(u16, Note)>,
+    pub held: Vec<(u16, Note)>,
     used: Instant,
     module_folder: Option<PathBuf>,
     sample_folder: Option<PathBuf>,
@@ -923,6 +923,7 @@ impl App {
             number: number as u8,
             volume,
             sample,
+            glide: 0,
         };
         self.hold(code, n)
     }
@@ -933,10 +934,14 @@ impl App {
     pub fn release(&mut self, code: u16) {
         while let Some(i) = self.held.iter().position(|h| h.0 == code) {
             let (_, n) = self.held.remove(i);
-            self.lift(n)
+            if n.number == crate::synth_screen::TRIAL {
+                self.lift_synth(i, n)
+            } else {
+                self.lift(n)
+            }
         }
     }
-    fn lift(&mut self, n: Note) {
+    pub fn lift(&mut self, n: Note) {
         if n.number == crate::synth_screen::TRIAL {
             if let Some(note) = self.end_synth() {
                 self.sound(Note { note, ..n })

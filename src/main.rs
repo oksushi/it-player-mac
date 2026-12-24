@@ -9,6 +9,7 @@ mod input;
 mod lists;
 mod midi;
 mod motion;
+mod patches;
 mod pattern;
 mod player;
 mod sample;
@@ -19,6 +20,7 @@ mod synth_screen;
 #[cfg(test)]
 mod tests;
 mod views;
+mod voices;
 use song::Song;
 use std::{
     ffi::{CStr, OsStr, c_char, c_void},

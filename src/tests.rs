@@ -564,6 +564,7 @@ fn synthesizer_makes_a_playable_instrument() {
     assert_eq!(crate::synth::name(&a.synth.patch), "Singing Lead");
     assert_eq!(a.synth_made().iter().filter(|m| **m).count(), 1);
     a.press_key(at(code::TAB));
+    a.press_key(at(code::DOWN));
     let before = a.synth.patch;
     a.press_key(at(code::RIGHT));
     assert_eq!(a.synth.patch[26], before[26] + 1);
@@ -578,4 +579,60 @@ fn synthesizer_makes_a_playable_instrument() {
     // One change makes all of it.
     a.command(command::UNDO);
     assert!(a.song.samples.is_empty() && a.song.instruments.is_empty());
+}
+
+#[test]
+fn synthesizer_surprises_can_be_undone() {
+    let mut a = blank();
+    a.press_key(f(3));
+    a.press_key(alt(b'y'));
+    let first = a.synth.patch;
+    a.press_key(alt(b'r'));
+    let random = a.synth.patch;
+    assert!(random != first);
+    a.press_key(alt(b'v'));
+    let varied = a.synth.patch;
+    assert!(varied != random && varied[..26] == random[..26]);
+    // A preset keeps the sound it replaces. Going between presets does not.
+    a.press_key(at(code::DOWN));
+    a.press_key(at(code::DOWN));
+    for expected in [varied, random, first, first] {
+        a.press_key(at(code::BACKSPACE));
+        assert!(a.synth.patch == expected);
+    }
+    // Every engine and preset fits on the screen, and the list follows.
+    for _ in 0..crate::patches::presets() {
+        a.press_key(at(code::DOWN));
+        Screen::new().draw(&a);
+    }
+    assert_eq!(crate::synth::name(&a.synth.patch), "Whistling Bars");
+    // Changing the engine still leaves a sound to play.
+    a.press_key(at(code::TAB));
+    for _ in 0..3 {
+        a.press_key(at(code::LEFT));
+    }
+    assert_eq!(a.synth.patch[crate::synth::at::ENGINE], 0);
+    assert_eq!(a.synth.patch[crate::synth::at::OSC[0] + 4], 90);
+}
+
+#[test]
+fn portamento_slides_between_held_keys() {
+    let mut a = blank();
+    a.press_key(f(3));
+    a.press_key(alt(b'y'));
+    a.synth.patch[crate::synth::at::GLIDE] = 20;
+    a.press_synth(1, 60, 255);
+    a.press_synth(2, 72, 255);
+    let held: Vec<_> = a.held.iter().map(|(_, n)| (n.note, n.glide)).collect();
+    assert_eq!(held, [(60, 0), (72, 20)]);
+    assert_eq!(a.held[0].1.channel, a.held[1].1.channel);
+    // The first key is still down, so the next note slides too.
+    a.release(2);
+    a.press_synth(3, 48, 255);
+    assert_eq!(a.held[1].1.glide, 20);
+    a.release(1);
+    a.release(3);
+    // Nothing is held, so this one starts afresh.
+    a.press_synth(4, 50, 255);
+    assert_eq!(a.held[0].1.glide, 0);
 }
