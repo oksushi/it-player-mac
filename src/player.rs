@@ -90,7 +90,7 @@ unsafe extern "C" {
     fn it_events(out: *mut *const Event) -> u32;
     fn it_play(mode: i32, order: u16, pattern: u16, row: u16, serial: u16);
     fn it_once();
-    fn it_note(channel: u8, note: u8, number: u8, volume: u8, sample: bool);
+    fn it_note(channel: u8, note: u8, number: u8, volume: u8, sample: bool, glide: u8);
     fn it_set_header(data: *const u8);
     fn it_set_orders(data: *const u8);
     fn it_set_macros(data: *const u8, size: u32);
@@ -117,6 +117,8 @@ pub struct Note {
     pub volume: u8,
     /// Play a sample directly even when the song uses instruments.
     pub sample: bool,
+    /// Slide from the note that is sounding, as Gxx does, unless this is 0.
+    pub glide: u8,
 }
 
 /// The C engine keeps its state in globals, so one process may make one.
@@ -159,7 +161,9 @@ impl Engine {
                 Change::Play([mode, order, pattern, row, serial]) => {
                     it_play(*mode as i32, *order, *pattern, *row, *serial)
                 }
-                Change::Note(n) => it_note(n.channel, n.note, n.number, n.volume, n.sample),
+                Change::Note(n) => {
+                    it_note(n.channel, n.note, n.number, n.volume, n.sample, n.glide)
+                }
                 Change::Header(b) => it_set_header(b.as_ptr()),
                 Change::Orders(b) => it_set_orders(b.as_ptr()),
                 Change::Macros(b) => it_set_macros(b.as_ptr(), b.len() as u32),
@@ -235,13 +239,14 @@ fn parse(tag: u8, b: Vec<u8>) -> Option<Change> {
         0 => Change::Mask(u64::from_ne_bytes(b.try_into().ok()?)),
         1 => Change::Play(bytemuck::pod_read_unaligned(b.get(..10)?)),
         2 => {
-            let [channel, note, number, volume, sample] = b.try_into().ok()?;
+            let [channel, note, number, volume, sample, glide] = b.try_into().ok()?;
             Change::Note(Note {
                 channel,
                 note,
                 number,
                 volume,
                 sample: sample != 0,
+                glide,
             })
         }
         3 if b.len() == 192 => Change::Header(b),
@@ -392,7 +397,14 @@ impl Player {
     pub fn note(&self, n: Note) {
         let _ = self.tx.send(message(
             2,
-            &[&[n.channel, n.note, n.number, n.volume, n.sample as u8]],
+            &[&[
+                n.channel,
+                n.note,
+                n.number,
+                n.volume,
+                n.sample as u8,
+                n.glide,
+            ]],
         ));
     }
     /// Hear a sample that is not in the song, through the unused last slot.
@@ -406,6 +418,7 @@ impl Player {
             number: 100,
             volume: 255,
             sample: true,
+            glide: 0,
         });
     }
     /// Put a sound in the unused last slots, to be played as number 100.
@@ -733,6 +746,7 @@ mod tests {
             number: 1,
             volume: 255,
             sample: true,
+            glide: 0,
         };
         e.apply(&mut Change::Note(note));
         let (s, heard, _) = renders(&mut e, 4);
@@ -784,7 +798,7 @@ mod tests {
         assert!(events.iter().any(|e| e.kind == OFF && e.midi == 5));
 
         // Synthesized sounds, in tune at the edges of each octave's sample.
-        let mut patch = crate::synth::preset(2);
+        let mut patch = crate::patches::preset(2);
         // Leave one oscillator, so that the pitch is clear.
         (patch[35], patch[40]) = (0, 0);
         let listen = |e: &mut Engine, n: usize| -> Vec<f64> {
@@ -849,6 +863,80 @@ mod tests {
             listen(&mut e, 50);
             assert_eq!(loud(&listen(&mut e, 2)), 0., "key {key} goes on");
         }
+
+        // A note played with portamento slides up from the one that sounds,
+        // past the end of its octave's sample, and arrives in tune.
+        let pitch = |v: &[f64]| -> f64 {
+            // The strongest of the semitones around, as a key
+            let power = |key: f64| {
+                let hz = 440. * 2f64.powf((key - 69.) / 12.);
+                let (mut a, mut b) = (0., 0.);
+                for (i, x) in v.iter().enumerate() {
+                    let w = (std::f64::consts::PI * i as f64 / v.len() as f64).sin();
+                    let t = std::f64::consts::TAU * hz * i as f64 / 48000.;
+                    a += x * w * t.cos();
+                    b += x * w * t.sin();
+                }
+                f64::hypot(a, b)
+            };
+            (80..160)
+                .map(|half| half as f64 / 2.)
+                .map(|key| (key, power(key)))
+                .fold((0., 0.), |m, x| if x.1 > m.1 { x } else { m })
+                .0
+        };
+        for sample in [true, false] {
+            let made = crate::synth::sample(&patch, 48);
+            for m in loan(&made, &crate::synth::trial(&patch, 120)) {
+                let (tag, body) = receive(&mut &m[..]).unwrap();
+                e.apply(&mut parse(tag, body).unwrap());
+            }
+            let low = Note {
+                note: 48,
+                number: 100,
+                sample,
+                ..note
+            };
+            e.apply(&mut Change::Note(low));
+            listen(&mut e, 5);
+            assert_eq!(pitch(&listen(&mut e, 5)), 48.);
+            // 19 semitones, a quarter of one each tick: 1.6 s or 74 blocks
+            let high = Note {
+                note: 67,
+                glide: 4,
+                ..low
+            };
+            e.apply(&mut Change::Note(high));
+            listen(&mut e, 33);
+            let between = pitch(&listen(&mut e, 2));
+            assert!((54.0..62.0).contains(&between), "{between}");
+            listen(&mut e, 50);
+            assert_eq!(pitch(&listen(&mut e, 5)), 67.);
+            e.apply(&mut Change::Note(Note { note: 254, ..high }));
+            listen(&mut e, 5);
+        }
+        // The same in a pattern, with the instrument's own sample for each octave
+        edit(&mut e, &mut song, |s| {
+            s.samples = crate::synth::samples(&patch);
+            let slots: Vec<usize> = (0..s.samples.len()).collect();
+            let v = s.instrument_mut(0);
+            *v = *blank_instrument();
+            crate::synth::fill(v, &patch, &slots, 120);
+            let p = s.pattern_mut(0);
+            *p = vec![[crate::song::Cell::default(); 64]; 64];
+            for (row, note) in [(0, 48), (8, 67)] {
+                (p[row][0].note, p[row][0].instrument) = (Some(note), 1);
+            }
+            let all = crate::block::Block::new((0, 0), (63, 0));
+            assert_eq!(all.glide(p, 8, 6), 1);
+            (s.head[50], s.head[51]) = (6, 120);
+        });
+        e.play(Mode::Pattern, 0, 0, 0);
+        listen(&mut e, 10);
+        assert_eq!(pitch(&listen(&mut e, 5)), 48.);
+        listen(&mut e, 100);
+        assert_eq!(pitch(&listen(&mut e, 5)), 67.);
+        e.play(Mode::Stop, 0, 0, 0);
 
         // An order list without patterns must stop rather than hang.
         edit(&mut e, &mut song, |s| s.orders = vec![254, 254]);

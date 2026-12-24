@@ -18,6 +18,8 @@ pub enum Kind {
     /// Off, forwards or ping-pong, from a use bit and the bit two above it
     Loop(u8),
     Note,
+    /// A Gxx value, or off
+    Glide,
 }
 use Kind::*;
 #[derive(Clone, Copy)]
@@ -154,81 +156,130 @@ pub const MIDI: &[Field] = &[
     f("Follow start/stop", 15, 3, 1, Kind::Flag(1)),
 ];
 
+const ENGINES: Kind = Choice(&["Minimoog", "FM", "Plucked string", "Drawbar organ"]);
 const OCTAVES: Kind = Choice(&["32'", "16'", "8'", "4'", "2'"]);
-/// A synthesizer patch. The layout is in `synth::at`.
-pub const SYNTH: &[Field] = &[
+const WAVES: Kind = Choice(&[
+    "Triangle",
+    "Saw-triangle",
+    "Sawtooth",
+    "Square",
+    "Wide pulse",
+    "Narrow pulse",
+]);
+const THIRD: Kind = Choice(&[
+    "Triangle",
+    "Reverse saw",
+    "Sawtooth",
+    "Square",
+    "Wide pulse",
+    "Narrow pulse",
+]);
+const TRACKING: Kind = Choice(&["Off", "One third", "Two thirds", "Full"]);
+const RELEASES: Kind = Choice(&["Short", "As the decay"]);
+const RINGS: Kind = Choice(&["Damped", "Let it ring"]);
+const PERCUSSION: Kind = Choice(&["Off", "Second", "Third"]);
+/// In step with `voices::RATIOS`
+const RATIO: Kind = Choice(&[
+    "0.5", "1", "1.41", "2", "3", "3.5", "4", "5", "6", "7", "8", "9", "10", "11", "12", "14",
+]);
+/// The settings of a synthesizer patch, which depend on its engine. The layout
+/// is in `synth::at`.
+pub fn synth(p: &crate::synth::Patch) -> &'static [Field] {
+    SYNTH[(p[crate::synth::at::ENGINE] as usize).min(SYNTH.len() - 1)]
+}
+pub const SYNTH: [&[Field]; 4] = [MINIMOOG, FM, STRING, ORGAN];
+const MINIMOOG: &[Field] = &[
     f("Name", 12, 0, 26, Text),
-    f(
-        "Oscillator 1",
-        13,
-        26,
-        1,
-        Choice(&[
-            "Triangle",
-            "Saw-triangle",
-            "Sawtooth",
-            "Square",
-            "Wide pulse",
-            "Narrow pulse",
-        ]),
-    ),
-    f("  Range", 14, 27, 1, OCTAVES),
-    f("  Level", 15, 30, 1, Num(0, 100)),
-    f(
-        "Oscillator 2",
-        16,
-        31,
-        1,
-        Choice(&[
-            "Triangle",
-            "Saw-triangle",
-            "Sawtooth",
-            "Square",
-            "Wide pulse",
-            "Narrow pulse",
-        ]),
-    ),
-    f("  Range", 17, 32, 1, OCTAVES),
-    f("  Semitones", 18, 33, 1, Signed(-12, 12)),
-    f("  Cents", 19, 34, 1, Signed(-50, 50)),
-    f("  Level", 20, 35, 1, Num(0, 100)),
-    f(
-        "Oscillator 3",
-        21,
-        36,
-        1,
-        Choice(&[
-            "Triangle",
-            "Reverse saw",
-            "Sawtooth",
-            "Square",
-            "Wide pulse",
-            "Narrow pulse",
-        ]),
-    ),
-    f("  Range", 22, 37, 1, OCTAVES),
-    f("  Semitones", 23, 38, 1, Signed(-12, 12)),
-    f("  Cents", 24, 39, 1, Signed(-50, 50)),
-    f("  Level", 25, 40, 1, Num(0, 100)),
-    f("Noise level", 26, 41, 1, Num(0, 100)),
-    f("Filter cutoff", 28, 42, 1, Num(0, 100)),
-    f("  Emphasis", 29, 43, 1, Num(0, 100)),
-    f("  Contour amount", 30, 44, 1, Num(0, 100)),
-    f(
-        "  Keyboard",
-        31,
-        45,
-        1,
-        Choice(&["Off", "One third", "Two thirds", "Full"]),
-    ),
-    f("  Attack ms", 32, 46, 2, Num(1, 3000)),
-    f("  Decay ms", 33, 48, 2, Num(10, 3000)),
-    f("  Sustain", 34, 50, 1, Num(0, 100)),
-    f("Loudness attack ms", 36, 51, 2, Num(1, 3000)),
-    f("  Decay ms", 37, 53, 2, Num(10, 3000)),
-    f("  Sustain", 38, 55, 1, Num(0, 100)),
-    f("  Release", 39, 56, 1, Choice(&["Short", "As the decay"])),
-    f("Pitch sweep", 41, 57, 1, Signed(-48, 48)),
+    f("Engine", 13, 59, 1, ENGINES),
+    f("Oscillator 1", 14, 26, 1, WAVES),
+    f("  Range", 15, 27, 1, OCTAVES),
+    f("  Level", 16, 30, 1, Num(0, 100)),
+    f("Oscillator 2", 17, 31, 1, WAVES),
+    f("  Range", 18, 32, 1, OCTAVES),
+    f("  Semitones", 19, 33, 1, Signed(-12, 12)),
+    f("  Cents", 20, 34, 1, Signed(-50, 50)),
+    f("  Level", 21, 35, 1, Num(0, 100)),
+    f("Oscillator 3", 22, 36, 1, THIRD),
+    f("  Range", 23, 37, 1, OCTAVES),
+    f("  Semitones", 24, 38, 1, Signed(-12, 12)),
+    f("  Cents", 25, 39, 1, Signed(-50, 50)),
+    f("  Level", 26, 40, 1, Num(0, 100)),
+    f("Noise level", 27, 41, 1, Num(0, 100)),
+    f("Filter cutoff", 29, 42, 1, Num(0, 100)),
+    f("  Emphasis", 30, 43, 1, Num(0, 100)),
+    f("  Contour amount", 31, 44, 1, Num(0, 100)),
+    f("  Keyboard", 32, 45, 1, TRACKING),
+    f("  Attack ms", 33, 46, 2, Num(1, 3000)),
+    f("  Decay ms", 34, 48, 2, Num(10, 3000)),
+    f("  Sustain", 35, 50, 1, Num(0, 100)),
+    f("Loudness attack ms", 37, 51, 2, Num(1, 3000)),
+    f("  Decay ms", 38, 53, 2, Num(10, 3000)),
+    f("  Sustain", 39, 55, 1, Num(0, 100)),
+    f("  Release", 40, 56, 1, RELEASES),
+    f("Pitch sweep", 42, 57, 1, Signed(-48, 48)),
+    f("Portamento", 43, 58, 1, Glide),
+];
+const FM: &[Field] = &[
+    f("Name", 12, 0, 26, Text),
+    f("Engine", 13, 59, 1, ENGINES),
+    f("Feedback", 14, 78, 1, Num(0, 100)),
+    f("Pair 1 carrier", 15, 60, 1, RATIO),
+    f("  Modulator", 16, 61, 1, RATIO),
+    f("  Depth", 17, 62, 1, Num(0, 100)),
+    f("  Attack ms", 18, 63, 2, Num(1, 3000)),
+    f("  Decay ms", 19, 65, 2, Num(10, 3000)),
+    f("  Sustain", 20, 67, 1, Num(0, 100)),
+    f("Pair 2 level", 22, 68, 1, Num(0, 100)),
+    f("  Carrier", 23, 69, 1, RATIO),
+    f("  Cents", 24, 70, 1, Signed(-50, 50)),
+    f("  Modulator", 25, 71, 1, RATIO),
+    f("  Depth", 26, 72, 1, Num(0, 100)),
+    f("  Attack ms", 27, 73, 2, Num(1, 3000)),
+    f("  Decay ms", 28, 75, 2, Num(10, 3000)),
+    f("  Sustain", 29, 77, 1, Num(0, 100)),
+    f("Loudness attack ms", 31, 51, 2, Num(1, 3000)),
+    f("  Decay ms", 32, 53, 2, Num(10, 3000)),
+    f("  Sustain", 33, 55, 1, Num(0, 100)),
+    f("  Release", 34, 56, 1, RELEASES),
+    f("Pitch sweep", 36, 57, 1, Signed(-48, 48)),
+    f("Portamento", 37, 58, 1, Glide),
+];
+const STRING: &[Field] = &[
+    f("Name", 12, 0, 26, Text),
+    f("Engine", 13, 59, 1, ENGINES),
+    f("Pluck position %", 14, 80, 1, Num(2, 50)),
+    f("  Hardness", 15, 81, 1, Num(0, 100)),
+    f("String brightness", 17, 82, 1, Num(0, 100)),
+    f("  Ring ms", 18, 83, 2, Num(100, 6000)),
+    f("Second string", 20, 85, 1, Num(0, 100)),
+    f("  Cents", 21, 86, 1, Signed(-50, 50)),
+    f("Body", 23, 87, 1, Num(0, 100)),
+    f("Drive", 24, 88, 1, Num(0, 100)),
+    f("Release", 26, 56, 1, RINGS),
+    f("Portamento", 27, 58, 1, Glide),
+];
+const ORGAN: &[Field] = &[
+    f("Name", 12, 0, 26, Text),
+    f("Engine", 13, 59, 1, ENGINES),
+    f("Drawbar 16'", 14, 90, 1, Num(0, 8)),
+    f("        5 1/3'", 15, 91, 1, Num(0, 8)),
+    f("        8'", 16, 92, 1, Num(0, 8)),
+    f("        4'", 17, 93, 1, Num(0, 8)),
+    f("        2 2/3'", 18, 94, 1, Num(0, 8)),
+    f("        2'", 19, 95, 1, Num(0, 8)),
+    f("        1 3/5'", 20, 96, 1, Num(0, 8)),
+    f("        1 1/3'", 21, 97, 1, Num(0, 8)),
+    f("        1'", 22, 98, 1, Num(0, 8)),
+    f("Percussion", 24, 99, 1, PERCUSSION),
+    f("  Decay ms", 25, 100, 2, Num(50, 2000)),
+    f("Key click", 26, 102, 1, Num(0, 100)),
+    f("Chorus cents", 27, 103, 1, Num(0, 20)),
+    f("Drive", 28, 104, 1, Num(0, 100)),
+    f("Loudness attack ms", 30, 51, 2, Num(1, 3000)),
+    f("  Decay ms", 31, 53, 2, Num(10, 3000)),
+    f("  Sustain", 32, 55, 1, Num(0, 100)),
+    f("  Release", 33, 56, 1, RELEASES),
+    f("Portamento", 34, 58, 1, Glide),
 ];
 
 const NOTES: [&str; 12] = [
@@ -263,7 +314,7 @@ impl Field {
         let v = self.raw(b);
         match self.kind {
             Text => 0,
-            Num(..) | Choice(_) | Note => v,
+            Num(..) | Choice(_) | Note | Glide => v,
             Low(..) => v & 127,
             Signed(..) => v as u8 as i8 as i64,
             Kind::Flag(m) => i64::from(v as u8 & m != 0),
@@ -283,6 +334,7 @@ impl Field {
             Choice(c) => (0, c.len() as i64 - 1),
             Loop(_) => (0, 2),
             Note => (0, 119),
+            Glide => (0, 255),
         }
     }
     pub fn set(&self, b: &mut [u8], v: i64) {
@@ -335,6 +387,8 @@ impl Field {
             Choice(c) => c.get(v as usize).copied().unwrap_or("?").into(),
             Loop(_) => ["Off", "On forwards", "On ping-pong"][v as usize].into(),
             Note => note(v as u8),
+            Glide if v == 0 => "Off".into(),
+            Glide => format!("{v} (G{v:02X})"),
             Low(0, 64) => pan(v),
             Num(0, 17) => match v {
                 0 => "Off".into(),
@@ -530,7 +584,10 @@ mod tests {
             (PAN_ENV, 554),
             (PITCH_ENV, 554),
             (MIDI, 8),
-            (SYNTH, 60),
+            (MINIMOOG, 112),
+            (FM, 112),
+            (STRING, 112),
+            (ORGAN, 112),
         ] {
             for f in fields {
                 assert!(f.at + f.size <= size && f.y < 47, "{}", f.label);

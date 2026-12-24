@@ -67,12 +67,21 @@ that plays the loop in time with the song. When the song uses instruments, the
 slices are also laid out on the keys of a new one, from C-5 up.
 
 To make a sound from nothing, press **Alt-Y** in the sample or instrument
-list. This opens a synthesizer modelled on the Minimoog Model D: three
-oscillators and noise through its ladder filter. Pick a preset with the
-arrows, play it on the note keys, and press **Tab** to change its settings.
-**Alt-Y** again turns it into an instrument with a sample for each octave, or
-into one sample when the song has no instruments. The result is ordinary .IT
-data. The synthesizer's settings are not saved with the song. The wiki has a
+list. This opens a synthesizer with four engines: a Minimoog Model D with
+three oscillators, noise and its ladder filter; FM with two pairs of
+operators; a plucked string; and a drawbar organ. Pick one of 46 presets with
+the arrows, play it on the note keys, and press **Tab** to change its
+settings. **Alt-R** makes a random sound with the same engine, **Alt-V**
+varies the one you have, and **Backspace** goes back. **Alt-Y** again turns it
+into an instrument with a sample for each octave, or into one sample when the
+song has no instruments.
+
+With **Portamento** on, a note played while another is held slides from it.
+Samples cannot store that, so in a song the slide is a Gxx effect: mark the
+notes in the pattern editor and press **Alt-H** to join them at the same
+speed.
+
+The result is ordinary .IT data. The synthesizer's settings are not saved with the song. The wiki has a
 [walkthrough](https://github.com/oksushi/it-player-mac/wiki/Synthesizing-a-sound).
 
 Press **Return** in the sample or instrument list to load WAV, AIFF, ITS

@@ -18,6 +18,8 @@ bool IT_Offline;
 static uint16_t serial, new_row;
 static uint8_t beat = 4;
 static bool remute = true, once, ending;
+// Channels where a free note is sliding to another, outside any pattern.
+static uint64_t gliding;
 
 // Notes, rows and MIDI clocks from the last render, in time order per kind.
 enum { EV_ON = 1, EV_OFF, EV_CLOCK, EV_START, EV_STOP, EV_ROW, EV_END };
@@ -105,6 +107,19 @@ void IT_Tick(uint32_t offset, uint32_t frames) {
         e->note = Song.CurrentPattern;
         new_row = 0;
     }
+    for (unsigned i = 0; gliding && i < 64; i++) {
+        if (!(gliding >> i & 1)) continue;
+        hostChn_t *hc = &hChn[i];
+        slaveChn_t *s = hc->SlaveChnPtr;
+        if (!s || !(hc->Flags & HF_CHAN_ON) || !(hc->Flags & HF_PITCH_SLIDE_ONGOING)) {
+            gliding &= ~(UINT64_C(1) << i);
+            continue;
+        }
+        int32_t now = s->Frequency;
+        CommandG(hc);
+        // The mixer has this tick's pitch. The next tick picks up the new one.
+        if (!(s->Flags & SF_NOTE_STOP)) s->Frequency = now;
+    }
     for (unsigned i = 0; i < 64; i++) {
         hostChn_t *hc = &hChn[i];
         slaveChn_t *s = hc->SlaveChnPtr;
@@ -140,6 +155,7 @@ void IT_Tick(uint32_t offset, uint32_t frames) {
 void it_play(int32_t mode, uint16_t order, uint16_t pattern, uint16_t row, uint16_t number) {
     bool playing = IT_Transport != 0;
     IT_Transport = 0;
+    gliding = 0;
     for (unsigned i = 0; i < 64; i++) release(&held_host[i], 0);
     for (unsigned i = 0; i < MAX_SLAVE_CHANNELS; i++) release(&held_midi[i], 0);
     if (playing) event(EV_STOP, 0);
@@ -154,9 +170,23 @@ void it_play(int32_t mode, uint16_t order, uint16_t pattern, uint16_t row, uint1
     remute = true;
 }
 
-// Play a note without disturbing how the current pattern is being unpacked.
-void it_note(uint8_t channel, uint8_t note, uint8_t number, uint8_t volume, bool sample) {
+// Play a note without disturbing how the current pattern is being unpacked. With
+// `glide` a note that is sounding slides to the new pitch, as Gxx does.
+void it_note(uint8_t channel, uint8_t note, uint8_t number, uint8_t volume, bool sample, uint8_t glide) {
     hostChn_t *hc = &hChn[channel & 63];
+    if (glide && note < 120 && (hc->Flags & HF_CHAN_ON) && hc->SlaveChnPtr) {
+        uint8_t mask = hc->NotePackMask, translated = hc->TranslatedNote;
+        uint8_t value = hc->CmdVal, memory = hc->EfxMem_EFG, compatible = hc->EfxMem_G_Compat;
+        // Without an instrument it keeps its sample, so it can cross octaves.
+        hc->NotePackMask = 0x11;
+        hc->TranslatedNote = note;
+        hc->CmdVal = glide;
+        InitCommandG(hc);
+        hc->NotePackMask = mask; hc->TranslatedNote = translated;
+        hc->CmdVal = value; hc->EfxMem_EFG = memory; hc->EfxMem_G_Compat = compatible;
+        gliding |= UINT64_C(1) << (channel & 63);
+        return;
+    }
     if (note >= 120 && !(hc->Flags & HF_CHAN_ON)) return;
     hostChn_t saved = *hc;
     hc->NotePackMask = note >= 120 ? 0x11 : 0x33;

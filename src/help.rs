@@ -50,7 +50,7 @@ pub fn page(view: View) -> (&'static str, &'static [&'static str]) {
                 "Alt-S V W     Set instrument, set or tidy volumes",
                 "Alt-K X       Slide volumes or effects.  Twice clears them",
                 "Alt-J F G Y   Scale volumes, double, halve, swap",
-                "Alt-I N       Template, multichannel entry",
+                "Alt-I N H     Template, multichannel entry, glide between notes",
                 "Alt-Return    Store the pattern.  Alt-Backspace restores it",
             ],
         ),

@@ -99,6 +99,56 @@ impl Block {
             }
         }
     }
+    /// Slide to each note from the one before it, unless its instrument changes
+    /// or it has another effect. One row is taken to follow a note. A slide
+    /// goes on over the empty rows below for as long as it needs, at `speed`
+    /// ticks a row. Returns how many notes slide.
+    pub fn glide(&self, p: &mut Pattern, param: u8, speed: u8) -> usize {
+        let mut count = 0;
+        let rows = p.len();
+        let played = |c: &Cell| c.note.filter(|&n| n < 120);
+        for ch in self.left..=self.right {
+            // The last note and its instrument, where 0 is not known
+            let mut before = None;
+            if self.top == self.bottom {
+                let above = p[..self.top].iter().rev().find_map(|r| played(&r[ch]));
+                before = Some((above.unwrap_or(60), 0));
+            }
+            for row in self.top..=self.bottom.min(rows - 1) {
+                let c = &mut p[row][ch];
+                let Some(note) = c.note else { continue };
+                if note >= 120 {
+                    before = None;
+                    continue;
+                }
+                let last = before;
+                let old = last.map_or(0, |(_, i)| i);
+                let number = c.instrument;
+                before = Some((note, if number != 0 { number } else { old }));
+                let same = old == 0 || number == 0 || old == number;
+                let Some((from, _)) = last.filter(|_| same && matches!(c.effect, 0 | 7)) else {
+                    continue;
+                };
+                // An instrument here would change to the new octave's own
+                // sample, and start it again at the wrong pitch.
+                c.instrument = 0;
+                (c.effect, c.param) = (7, param);
+                count += 1;
+                // A tick moves by sixteenths of a semitone, except the first.
+                let ticks = (from.abs_diff(note) as usize * 16).div_ceil(param.max(1) as usize);
+                let more = ticks.div_ceil(speed.max(2) as usize - 1).max(1) - 1;
+                for r in p.iter_mut().skip(row + 1).take(more) {
+                    if r[ch].note.is_some() {
+                        break;
+                    }
+                    if matches!(r[ch].effect, 0 | 7) {
+                        (r[ch].effect, r[ch].param) = (7, param)
+                    }
+                }
+            }
+        }
+        count
+    }
     pub fn double(&self, p: &mut Pattern) {
         let clip = self.copy(p);
         self.clear(p);
@@ -224,6 +274,42 @@ mod tests {
         right: 1,
     };
 
+    #[test]
+    fn glides_join_notes_of_one_instrument() {
+        let mut p = pattern();
+        let set = [(1, 0), (1, 0), (2, 0), (2, 4), (0, 0)];
+        for (row, (instrument, effect)) in p.iter_mut().zip(set) {
+            (row[1].instrument, row[1].effect) = (instrument, effect);
+        }
+        p[5][1].note = Some(255);
+        let all = Block::new((0, 1), (7, 1));
+        // Not the first, a new instrument, another effect or after a note off
+        assert_eq!(all.glide(&mut p, 9, 6), 3);
+        let effects: Vec<_> = p.iter().map(|r| (r[1].effect, r[1].instrument)).collect();
+        let expected = [
+            (0, 1),
+            (7, 0),
+            (0, 2),
+            (4, 2),
+            (7, 0),
+            (0, 0),
+            (0, 0),
+            (7, 0),
+        ];
+        assert_eq!(effects, expected);
+        assert_eq!(p[1][1].param, 9);
+        assert_eq!(Block::new((6, 1), (6, 1)).glide(&mut p, 9, 6), 1);
+        // An octave at a semitone a tick takes three rows of five ticks. It
+        // leaves other effects alone and stops at the next note.
+        let mut p = vec![[Cell::default(); 64]; 9];
+        for (row, n) in [(0, 60), (1, 72), (6, 60), (8, 62)] {
+            p[row][0].note = Some(n)
+        }
+        p[3][0].effect = 4;
+        assert_eq!(Block::new((0, 0), (8, 0)).glide(&mut p, 16, 6), 3);
+        let effects: Vec<_> = p.iter().map(|r| r[0].effect).collect();
+        assert_eq!(effects, [0, 7, 7, 4, 0, 0, 7, 7, 7]);
+    }
     #[test]
     fn lengths_double_halve_and_swap() {
         let mut p = pattern();

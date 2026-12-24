@@ -1,5 +1,6 @@
-// A one-voice synthesizer modelled on the Minimoog Model D. It renders to
-// ordinary samples, one per octave, so the song plays anywhere an .IT does.
+// A one-voice synthesizer. It renders to ordinary samples, one per octave, so
+// the song plays anywhere an .IT does. The Minimoog Model D is here, with what
+// it shares with the other engines in `voices`. `patches` has the presets.
 //
 // Component values come from the schematics in Moog's Model D service manual
 // (serial numbers below 10175). Reference numbers such as R30 are theirs. The
@@ -7,16 +8,18 @@
 // "Generalized Moog Ladder Filter", IEEE/ACM TASLP 22(12), 2014.
 use crate::sample::{Pcm, Sample};
 use crate::song::{Instrument, put_name, put16, put32};
+use crate::voices;
 use std::f64::consts::{LN_2, PI, TAU};
 
 pub const RATE: usize = 44100;
 /// The oscillators and filter run this many times faster.
-const OVER: usize = 4;
+pub const OVER: usize = 4;
 /// One sample for each of these notes. Each covers the keys around it.
 pub const ROOTS: [u8; 6] = [24, 36, 48, 60, 72, 84];
 
-/// Settings as bytes, described by `fields::SYNTH`.
-pub type Patch = [u8; 60];
+/// Settings as bytes, described by `fields::synth`. Every engine has its own
+/// part, so changing the engine and back loses nothing.
+pub type Patch = [u8; 112];
 /// Where each part of a patch begins
 pub mod at {
     /// Wave, octave, semitones, cents and level for each oscillator
@@ -31,131 +34,40 @@ pub mod at {
     pub const LOUDNESS: usize = 51;
     pub const RELEASE: usize = 56;
     pub const SWEEP: usize = 57;
+    /// The Gxx value for a note played while another is held, or 0
+    pub const GLIDE: usize = 58;
+    pub const ENGINE: usize = 59;
+    /// Carrier, modulator, depth and the depth's contour
+    pub const PAIR_A: usize = 60;
+    /// Level, carrier, cents, modulator, depth and the depth's contour
+    pub const PAIR_B: usize = 68;
+    pub const FEEDBACK: usize = 78;
+    pub const PLUCK: usize = 80;
+    pub const HARD: usize = 81;
+    pub const BRIGHT: usize = 82;
+    pub const RING: usize = 83;
+    /// Level and cents
+    pub const SECOND: usize = 85;
+    pub const BODY: usize = 87;
+    pub const STRING_DRIVE: usize = 88;
+    pub const BARS: usize = 90;
+    /// Which harmonic, then its decay in milliseconds
+    pub const PERCUSSION: usize = 99;
+    pub const CLICK: usize = 102;
+    pub const CHORUS: usize = 103;
+    pub const ORGAN_DRIVE: usize = 104;
 }
-
-/// (wave, octave, semitones, cents, level), then the filter's cutoff,
-/// emphasis, contour amount and keyboard tracking.
-struct Preset {
-    name: &'static str,
-    osc: [(u8, u8, i8, i8, u8); 3],
-    noise: u8,
-    filter: [u8; 4],
-    contour: (u16, u16, u8),
-    loudness: (u16, u16, u8),
-    release: bool,
-    sweep: i8,
-}
-const OFF: (u8, u8, i8, i8, u8) = (2, 2, 0, 0, 0);
-const PRESETS: [Preset; 8] = [
-    Preset {
-        name: "Three Saw Bass",
-        osc: [(2, 1, 0, 0, 90), (2, 1, 0, 7, 80), (3, 0, 0, -5, 70)],
-        noise: 0,
-        filter: [28, 35, 65, 1],
-        contour: (2, 450, 15),
-        loudness: (2, 900, 75),
-        release: false,
-        sweep: 0,
-    },
-    Preset {
-        name: "Rubber Bass",
-        osc: [(3, 1, 0, 0, 100), (0, 0, 0, 0, 70), OFF],
-        noise: 0,
-        filter: [22, 72, 75, 1],
-        contour: (2, 260, 0),
-        loudness: (2, 500, 60),
-        release: false,
-        sweep: 0,
-    },
-    Preset {
-        name: "Singing Lead",
-        osc: [(2, 2, 0, 0, 90), (2, 2, 0, 8, 80), (4, 1, 0, -6, 45)],
-        noise: 0,
-        filter: [58, 40, 35, 2],
-        contour: (30, 700, 55),
-        loudness: (8, 600, 85),
-        release: true,
-        sweep: 0,
-    },
-    Preset {
-        name: "Fifths Lead",
-        osc: [(3, 2, 0, 0, 90), (3, 2, 7, 0, 75), (3, 1, 0, 0, 40)],
-        noise: 0,
-        filter: [50, 55, 45, 2],
-        contour: (5, 500, 40),
-        loudness: (3, 500, 80),
-        release: true,
-        sweep: 0,
-    },
-    Preset {
-        name: "Soft Brass",
-        osc: [(2, 2, 0, 0, 80), (2, 2, 0, 5, 80), (2, 1, 0, -6, 50)],
-        noise: 0,
-        filter: [35, 15, 65, 2],
-        contour: (90, 700, 50),
-        loudness: (45, 600, 85),
-        release: true,
-        sweep: 0,
-    },
-    Preset {
-        name: "Whistle",
-        osc: [(0, 3, 0, 0, 12), OFF, OFF],
-        noise: 5,
-        filter: [47, 100, 0, 3],
-        contour: (5, 100, 0),
-        loudness: (40, 400, 90),
-        release: true,
-        sweep: 0,
-    },
-    Preset {
-        name: "Kick",
-        osc: [(0, 0, 0, 0, 100), OFF, OFF],
-        noise: 3,
-        filter: [35, 30, 60, 0],
-        contour: (1, 90, 0),
-        loudness: (1, 450, 0),
-        release: true,
-        sweep: 36,
-    },
-    Preset {
-        name: "Noise Snare",
-        osc: [(0, 1, 0, 0, 80), OFF, OFF],
-        noise: 90,
-        filter: [70, 25, 45, 0],
-        contour: (1, 120, 0),
-        loudness: (1, 260, 0),
-        release: true,
-        sweep: 12,
-    },
-];
-pub fn presets() -> usize {
-    PRESETS.len()
-}
-pub fn preset(i: usize) -> Patch {
-    let p = &PRESETS[i];
-    let mut b = [0; 60];
-    put_name(&mut b[..26], p.name);
-    for (at, o) in at::OSC.into_iter().zip(p.osc) {
-        b[at..at + 5].copy_from_slice(&[o.0, o.1, o.2 as u8, o.3 as u8, o.4]);
-    }
-    b[at::NOISE] = p.noise;
-    b[at::CUTOFF..at::CUTOFF + 4].copy_from_slice(&p.filter);
-    for (at, c) in [(at::FILTER, p.contour), (at::LOUDNESS, p.loudness)] {
-        put16(&mut b, at, c.0 as usize);
-        put16(&mut b, at + 2, c.1 as usize);
-        b[at + 4] = c.2;
-    }
-    b[at::RELEASE] = p.release as u8;
-    b[at::SWEEP] = p.sweep as u8;
-    b
-}
+pub const MOOG: u8 = 0;
+pub const FM: u8 = 1;
+pub const STRING: u8 = 2;
+pub const ORGAN: u8 = 3;
 
 /// A contour generator: C5 or C2, 10 uF, charged towards +9.3 V through the
 /// attack control until a comparator hands over to the decay control.
-struct Contour {
+pub struct Contour {
     attack: f64,
     decay: f64,
-    sustain: f64,
+    pub sustain: f64,
     /// How far towards 9.3 V the attack gets, so how straight its rise is
     turn: f64,
 }
@@ -167,7 +79,7 @@ fn turn(leg: f64) -> f64 {
     ((0.9 * (16.9 + leg) + 10. * leg) / 16.9) / 9.3
 }
 impl Contour {
-    fn new(p: &Patch, at: usize, leg: f64) -> Self {
+    pub fn new(p: &Patch, at: usize, leg: f64) -> Self {
         Self {
             attack: word(p, at) / 1000.,
             // The setting is the time to come within 5%, or three constants.
@@ -176,7 +88,7 @@ impl Contour {
             turn: turn(leg),
         }
     }
-    fn at(&self, t: f64) -> f64 {
+    pub fn at(&self, t: f64) -> f64 {
         if t < self.attack {
             return (1. - (1. - self.turn).powf(t / self.attack)) / self.turn;
         }
@@ -185,7 +97,7 @@ impl Contour {
         let fall = ((-x).exp() - rest).max(0.) / (1. - rest);
         self.sustain + (1. - self.sustain) * fall
     }
-    fn end(&self) -> f64 {
+    pub fn end(&self) -> f64 {
         self.attack
             + if self.sustain < 1. {
                 self.decay * SETTLED
@@ -241,7 +153,7 @@ fn wave(kind: u8, third: bool, phase: f64, step: f64) -> f64 {
 }
 
 /// Close to tanh, and never beyond 1.
-fn bend(x: f64) -> f64 {
+pub fn bend(x: f64) -> f64 {
     let x = x.clamp(-3., 3.);
     x * (27. + x * x) / (27. + 9. * x * x)
 }
@@ -317,9 +229,7 @@ fn decimate(v: &[f32]) -> Vec<f64> {
 struct Osc {
     kind: u8,
     gain: f64,
-    ratio: f64,
     phase: f64,
-    step: f64,
 }
 fn cents(ratio: f64) -> f64 {
     1200. * ratio.log2()
@@ -382,68 +292,43 @@ fn in_step(v: &[f64], lead: usize, join: usize, most: usize) -> usize {
         .0
 }
 
-/// The sound at one note, and where it loops if it is held.
-pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
-    let hz = 440. * 2f64.powf((root as f64 - 69.) / 12.);
-    let mut osc: Vec<Osc> = at::OSC
-        .iter()
-        .enumerate()
-        .filter(|(_, at)| p[**at + 4] > 0)
-        .map(|(i, &at)| {
-            let semis = p[at + 2] as i8 as f64 + p[at + 3] as i8 as f64 / 100.;
-            Osc {
-                // Out of the way of the other kinds
-                kind: p[at] | if i == 2 { 128 } else { 0 },
-                gain: OSC_GAIN * p[at + 4] as f64 / 100.,
-                ratio: 2f64.powf(p[at + 1] as f64 - 2. + semis / 12.),
-                phase: 0.,
-                step: 0.,
-            }
-        })
-        .collect();
-    let noise = NOISE_GAIN * p[at::NOISE] as f64 / 100.;
-    let filter = Contour::new(p, at::FILTER, 5.6);
+/// As loud as it goes with some room for the mixer
+pub fn finish(v: &[f64]) -> Vec<i16> {
+    let peak = v.iter().fold(1e-9, |m: f64, v| m.max(v.abs()));
+    v.iter().map(|v| (v * 26000. / peak) as i16).collect()
+}
+/// Run a sound through the loudness contour and loop it if it is held. `ratios`
+/// are the pitches in it and `rest` is when everything but the loudness has
+/// settled. `run` gets the time, some noise and how far each pitch moves in a
+/// step at `RATE`, and adds `OVER` values.
+pub fn held(
+    p: &Patch,
+    hz: f64,
+    ratios: &[f64],
+    rest: f64,
+    mut run: impl FnMut(usize, f64, &[f64], &mut Vec<f32>),
+) -> (Vec<i16>, Option<usize>) {
     let loudness = Contour::new(p, at::LOUDNESS, 6.8);
     let held = loudness.sustain > 0.;
-    // A held note loops once both contours have come to rest.
-    let (lead, length) = if held {
-        let ratios: Vec<f64> = osc.iter().map(|o| o.ratio).collect();
-        let least = if noise > 0. || osc.is_empty() {
-            1.
-        } else {
-            0.25
-        };
-        let (length, cycles) = fit(&ratios, hz, least);
-        for (o, c) in osc.iter_mut().zip(cycles) {
-            o.step = c / length as f64;
-        }
-        let rest = filter.end().max(loudness.end()) + 0.1;
-        ((rest * RATE as f64) as usize, length)
+    let noisy = p[at::ENGINE] == MOOG && p[at::NOISE] > 0;
+    // A held note loops once every contour has come to rest.
+    let (lead, length, steps) = if held {
+        let least = if noisy || ratios.is_empty() { 1. } else { 0.25 };
+        let (length, cycles) = fit(ratios, hz, least);
+        let steps: Vec<f64> = cycles.iter().map(|c| c / length as f64).collect();
+        let rest = rest.max(loudness.end()) + 0.1;
+        ((rest * RATE as f64) as usize, length, steps)
     } else {
-        for o in &mut osc {
-            o.step = hz * o.ratio / RATE as f64;
-        }
-        ((loudness.end() * RATE as f64) as usize, 0)
+        let steps = ratios.iter().map(|r| hz * r / RATE as f64).collect();
+        ((loudness.end() * RATE as f64) as usize, 0, steps)
     };
-    let track = [0., 1. / 3., 2. / 3., 1.][(p[at::TRACK] as usize).min(3)];
-    let octaves = p[at::CUTOFF] as f64 / 10. + track * (root as f64 - 60.) / 12.;
-    let amount = p[at::AMOUNT] as f64 / 20.;
-    // R73 is set so that the filter starts to sing near the end of the range.
-    let feedback = p[at::EMPHASIS] as f64 * 0.043;
-    let sweep = p[at::SWEEP] as i8 as f64 / 12.;
-    let dt = 1. / (RATE * OVER) as f64;
     let mut seed = 0x2545_F491u32;
     // The loop ends on the same noise that led up to it, so that the two match
     // where they are joined. The first half is for the filter to settle.
     let again = (2 * JOIN).min(lead).min(length);
     let mut kept = seed;
-    let mut ladder = Ladder::default();
     let mut fast = Vec::with_capacity((lead + length) * OVER);
     for i in 0..lead + length {
-        let e = filter.at(i as f64 / RATE as f64);
-        let cutoff = (20. * ((octaves + amount * e) * LN_2).exp()).clamp(10., 18000.);
-        // The sweep ends in tune, wherever the contour comes to rest.
-        let bend = ((e - filter.sustain) * sweep * LN_2).exp() / OVER as f64;
         if held && i == lead - again {
             kept = seed;
         }
@@ -453,17 +338,7 @@ pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
-        // A little always leaks through, which is what starts it singing.
-        let hiss = (seed as f64 / 2f64.powi(31) - 1.) * (noise + 1e-4);
-        for _ in 0..OVER {
-            let mut x = hiss;
-            for o in &mut osc {
-                let step = o.step * bend;
-                x += o.gain * wave(o.kind & 127, o.kind > 127, o.phase, step.min(0.5));
-                o.phase = (o.phase + step).fract();
-            }
-            fast.push(ladder.step(x, cutoff, feedback, dt) as f32);
-        }
+        run(i, seed as f64 / 2f64.powi(31) - 1., &steps, &mut fast);
     }
     let mut out = decimate(&fast);
     for (i, v) in out.iter_mut().enumerate() {
@@ -473,7 +348,7 @@ pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
         // The oscillators and noise already meet. A filter singing by itself
         // is free to loop wherever its own wave does.
         let join = JOIN.min(length).min(lead);
-        if osc.is_empty() {
+        if ratios.is_empty() {
             let early = in_step(&out, lead, join, (RATE / 20).min(length - join));
             out.truncate(out.len() - early);
         }
@@ -484,9 +359,62 @@ pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
             out[end] = out[end] * (1. - k) + out[before] * k;
         }
     }
-    let peak = out.iter().fold(1e-9, |m: f64, v| m.max(v.abs()));
-    let out = out.iter().map(|v| (v * 26000. / peak) as i16).collect();
-    (out, held.then_some(lead))
+    (finish(&out), held.then_some(lead))
+}
+
+/// The sound at one note, and where it loops if it is held.
+pub fn render(p: &Patch, root: u8) -> (Vec<i16>, Option<usize>) {
+    let hz = 440. * 2f64.powf((root as f64 - 69.) / 12.);
+    match p[at::ENGINE] {
+        FM => voices::fm(p, root, hz),
+        STRING => voices::plucked(p, hz),
+        ORGAN => voices::organ(p, hz),
+        _ => minimoog(p, root, hz),
+    }
+}
+fn minimoog(p: &Patch, root: u8, hz: f64) -> (Vec<i16>, Option<usize>) {
+    let mut ratios = vec![];
+    let mut osc = vec![];
+    for (i, at) in at::OSC.into_iter().enumerate() {
+        if p[at + 4] == 0 {
+            continue;
+        }
+        let semis = p[at + 2] as i8 as f64 + p[at + 3] as i8 as f64 / 100.;
+        ratios.push(2f64.powf(p[at + 1] as f64 - 2. + semis / 12.));
+        osc.push(Osc {
+            // Out of the way of the other kinds
+            kind: p[at] | if i == 2 { 128 } else { 0 },
+            gain: OSC_GAIN * p[at + 4] as f64 / 100.,
+            phase: 0.,
+        });
+    }
+    let noise = NOISE_GAIN * p[at::NOISE] as f64 / 100.;
+    let filter = Contour::new(p, at::FILTER, 5.6);
+    let track = [0., 1. / 3., 2. / 3., 1.][(p[at::TRACK] as usize).min(3)];
+    let octaves = p[at::CUTOFF] as f64 / 10. + track * (root as f64 - 60.) / 12.;
+    let amount = p[at::AMOUNT] as f64 / 20.;
+    // R73 is set so that the filter starts to sing near the end of the range.
+    let feedback = p[at::EMPHASIS] as f64 * 0.043;
+    let sweep = p[at::SWEEP] as i8 as f64 / 12.;
+    let dt = 1. / (RATE * OVER) as f64;
+    let mut ladder = Ladder::default();
+    held(p, hz, &ratios, filter.end(), |i, random, steps, fast| {
+        let e = filter.at(i as f64 / RATE as f64);
+        let cutoff = (20. * ((octaves + amount * e) * LN_2).exp()).clamp(10., 18000.);
+        // The sweep ends in tune, wherever the contour comes to rest.
+        let bend = ((e - filter.sustain) * sweep * LN_2).exp() / OVER as f64;
+        // A little always leaks through, which is what starts it singing.
+        let hiss = random * (noise + 1e-4);
+        for _ in 0..OVER {
+            let mut x = hiss;
+            for (o, step) in osc.iter_mut().zip(steps) {
+                let step = step * bend;
+                x += o.gain * wave(o.kind & 127, o.kind > 127, o.phase, step.min(0.5));
+                o.phase = (o.phase + step).fract();
+            }
+            fast.push(ladder.step(x, cutoff, feedback, dt) as f32);
+        }
+    })
 }
 
 pub fn name(p: &Patch) -> String {
@@ -529,6 +457,10 @@ pub fn samples(p: &Patch) -> Vec<Sample> {
 pub fn zone(key: u8) -> usize {
     ((key as usize + 6) / 12).clamp(2, 7) - 2
 }
+/// Whether two patches make the same samples. The name and glide do not matter.
+pub fn alike(a: &Patch, b: &Patch) -> bool {
+    a[26..at::GLIDE] == b[26..at::GLIDE] && a[at::ENGINE..] == b[at::ENGINE..]
+}
 /// Lay out one sample for each root, by slot, and give the notes an end.
 /// `tempo` is the song's, since envelopes count its ticks.
 pub fn fill(v: &mut [u8; 554], p: &Patch, slots: &[usize], tempo: u8) {
@@ -538,14 +470,19 @@ pub fn fill(v: &mut [u8; 554], p: &Patch, slots: &[usize], tempo: u8) {
         v[0x40 + key as usize * 2] = key;
         v[0x41 + key as usize * 2] = slot as u8 + 1;
     }
-    let loudness = Contour::new(p, at::LOUDNESS, 6.8);
+    let (decay, sustain) = if p[at::ENGINE] == STRING {
+        (word(p, at::RING) / 3000., 0.)
+    } else {
+        let c = Contour::new(p, at::LOUDNESS, 6.8);
+        (c.decay, c.sustain)
+    };
     // With the Decay switch on, a released note dies at the decay setting. A
     // note without sustain is doing that already.
     let long = p[at::RELEASE] != 0;
-    if long && loudness.sustain == 0. {
+    if long && sustain == 0. {
         return;
     }
-    let ticks = loudness.decay * tempo as f64 * 0.4;
+    let ticks = decay * tempo as f64 * 0.4;
     const TIMES: [f64; 10] = [0.25, 0.5, 0.75, 1., 1.4, 1.8, 2.3, 3., 4., 5.];
     let mut points = vec![(64, 0)];
     for t in if long { &TIMES[..] } else { &[] } {
@@ -578,6 +515,7 @@ pub fn trial(p: &Patch, tempo: u8) -> Instrument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::patches::{preset, presets};
 
     /// How strong one frequency is, as the peak of a sine wave
     fn tone(v: &[f64], hz: f64, rate: f64) -> f64 {
@@ -592,7 +530,7 @@ mod tests {
         2. * f64::hypot(a, b) / sum
     }
     fn plain() -> Patch {
-        let mut p = [0; 60];
+        let mut p = [0; 112];
         p[at::OSC[0]..at::OSC[0] + 5].copy_from_slice(&[2, 2, 0, 0, 100]);
         p[at::CUTOFF] = 100;
         for at in [at::FILTER, at::LOUDNESS] {
@@ -704,6 +642,48 @@ mod tests {
         }
     }
     #[test]
+    fn the_other_engines_are_in_tune_and_loop_cleanly() {
+        let mut fm = plain();
+        fm[at::ENGINE] = FM;
+        fm[at::PAIR_A..at::PAIR_A + 3].copy_from_slice(&[1, 3, 60]);
+        fm[at::PAIR_B..at::PAIR_B + 5].copy_from_slice(&[60, 3, 6, 5, 40]);
+        for at in [at::PAIR_A + 3, at::PAIR_B + 5] {
+            put16(&mut fm, at + 2, 20);
+            fm[at + 4] = 50;
+        }
+        fm[at::FEEDBACK] = 60;
+        let mut organ = plain();
+        organ[at::ENGINE] = ORGAN;
+        organ[at::BARS..at::BARS + 9].copy_from_slice(&[0, 3, 8, 7, 5, 6, 3, 4, 6]);
+        (organ[at::CHORUS], organ[at::ORGAN_DRIVE]) = (6, 60);
+        let mut string = plain();
+        string[at::ENGINE] = STRING;
+        string[at::PLUCK..at::PLUCK + 3].copy_from_slice(&[20, 70, 80]);
+        put16(&mut string, at::RING, 3000);
+        for (name, p) in [("fm", fm), ("organ", organ), ("string", string)] {
+            for root in [36, 60, 84] {
+                let (v, start) = render(&p, root);
+                let hz = 440. * 2f64.powf((root as f64 - 69.) / 12.);
+                let wave: Vec<f64> = v.iter().map(|&x| x as f64).collect();
+                // The start is quiet, or has the attack, in every engine.
+                let part = &wave[2000..wave.len().min(24000)];
+                let power = |c: f64| tone(part, hz * 2f64.powf(c / 1200.), RATE as f64);
+                assert!(power(0.) > 200., "{name} {root}");
+                assert!(
+                    power(0.) > power(-12.) && power(0.) > power(12.),
+                    "{name} is out of tune at {root}"
+                );
+                assert_eq!(start.is_some(), name != "string");
+                if let Some(start) = start {
+                    let (n, end) = (200, v.len());
+                    let off = (0..n).map(|k| v[start - n + k].abs_diff(v[end - n + k]));
+                    let off = off.max().unwrap();
+                    assert!(off < 300, "{name} at {root}: {off}");
+                }
+            }
+        }
+    }
+    #[test]
     fn detuned_oscillators_never_merge() {
         for root in ROOTS {
             let hz = 440. * 2f64.powf((root as f64 - 69.) / 12.);
@@ -724,31 +704,49 @@ mod tests {
         // An octave needs no long loop.
         assert!(fit(&[1., 0.5], 261.6, 0.25).0 < RATE / 2);
     }
-    #[test]
-    fn every_preset_and_extreme_renders() {
-        let mut all: Vec<Patch> = (0..presets()).map(preset).collect();
-        // Everything at its lowest and highest
-        for high in [false, true] {
-            let mut p = [0; 60];
-            for f in crate::fields::SYNTH {
-                let (a, b) = f.range();
-                f.set(&mut p, if high { b.min(200) } else { a })
-            }
-            all.push(p);
-        }
+    fn all_render(all: &[Patch], root: u8) {
         std::thread::scope(|s| {
-            for p in &all {
+            for some in all.chunks(all.len().div_ceil(8)) {
                 s.spawn(move || {
-                    let (v, start) = render(p, 60);
-                    assert!(v.len() > 400 && start.is_none_or(|s| s < v.len()));
-                    // Even silence with emphasis is only as loud as the rest.
-                    assert!(v.iter().all(|x| x.unsigned_abs() <= 26000));
+                    for p in some {
+                        let (v, start) = render(p, root);
+                        let name = name(p);
+                        assert!(v.len() > 400 && start.is_none_or(|s| s < v.len()));
+                        // Even silence with emphasis is only as loud as the rest.
+                        let peak = v.iter().map(|x| x.unsigned_abs()).max().unwrap();
+                        assert!(peak <= 26000, "{name}");
+                    }
                 });
             }
         });
+    }
+    #[test]
+    fn every_preset_renders() {
+        let all: Vec<Patch> = (0..presets()).map(preset).collect();
+        all_render(&all, 60);
         // The same patch always gives the same sound.
-        let snare = preset(presets() - 1);
+        let snare = preset(7);
+        assert_eq!(name(&snare), "Noise Snare");
         assert!(render(&snare, 60) == render(&snare, 60));
+    }
+    #[test]
+    fn every_extreme_renders() {
+        // Everything at its lowest and highest
+        let mut all = vec![];
+        for engine in MOOG..=ORGAN {
+            for high in [false, true] {
+                let mut p = [0; 112];
+                p[at::ENGINE] = engine;
+                for f in crate::fields::synth(&p) {
+                    let (a, b) = f.range();
+                    f.set(&mut p, if high { b.min(200) } else { a })
+                }
+                p[at::ENGINE] = engine;
+                all.push(p);
+            }
+        }
+        all_render(&all, 36);
+        all_render(&all, 84);
     }
     #[test]
     fn released_notes_fade_unless_they_already_do() {
