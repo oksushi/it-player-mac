@@ -550,10 +550,19 @@ fn synthesizer_makes_a_playable_instrument() {
     a.enable_instruments(false);
     a.press_key(f(4));
     a.press_key(alt(b'y'));
+    // Octaves stay rendered until the sound changes. A name is no change.
+    a.press_synth(1000, 84, 0);
+    a.press_synth(1000, 60, 0);
+    let both = [false, false, false, true, false, true];
+    assert_eq!(a.synth_made(), both);
+    a.synth.patch[0] = b'X';
+    a.render_synth();
+    assert_eq!(a.synth_made(), both);
     // Down from the bass presets to a lead, then change a setting.
     a.press_key(at(code::DOWN));
     a.press_key(at(code::DOWN));
     assert_eq!(crate::synth::name(&a.synth.patch), "Singing Lead");
+    assert_eq!(a.synth_made().iter().filter(|m| **m).count(), 1);
     a.press_key(at(code::TAB));
     let before = a.synth.patch;
     a.press_key(at(code::RIGHT));
