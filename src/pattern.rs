@@ -221,6 +221,7 @@ impl App {
                 number,
                 volume,
                 sample: false,
+                glide: 0,
             };
             if note < 120 {
                 self.hold(code, n)
@@ -753,6 +754,7 @@ impl App {
                             "This channel is out of the multichannel group."
                         })
                     }
+                    b'h' => self.glide_notes(),
                     b't' => self.editor.view = (self.editor.view + 1) % VIEWS.len(),
                     b'r' => self.editor.view = 0,
                     _ => return false,
@@ -760,6 +762,21 @@ impl App {
             }
         }
         true
+    }
+    /// Join the marked notes with Gxx, at the synthesizer's speed if it has one.
+    fn glide_notes(&mut self) {
+        let param = match self.synth.patch[crate::synth::at::GLIDE] {
+            0 => 16,
+            v => v,
+        };
+        let speed = self.song.head[50];
+        let mut count = 0;
+        self.on_block_or_cell(|b, p| count = b.glide(p, param, speed));
+        self.say(match count {
+            0 => "Mark notes that follow one another in a channel, then press Alt-H.".into(),
+            1 => format!("One note now glides, with G{param:02X}."),
+            n => format!("{n} notes now glide, with G{param:02X}."),
+        })
     }
     pub fn copy_block(&mut self, cut: bool) {
         let p = self.editor.pattern;

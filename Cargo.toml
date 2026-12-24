@@ -13,3 +13,7 @@ bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 
 [build-dependencies]
 cc = "1"
+
+# The synthesizer's tests render a lot of audio.
+[profile.test]
+opt-level = 1
