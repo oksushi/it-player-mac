@@ -433,7 +433,7 @@ fn orders_channels_message_and_macros() {
     assert_eq!(**a.song.message, *b"i there\r?");
     Screen::new().draw(&a);
     a.press_key(with(f(1), SHIFT));
-    a.form.on(4);
+    a.form.on(crate::fields::MIDI.len());
     a.press_key(ch(b'0'));
     assert_eq!(&a.song.midi[9 * 32..9 * 32 + 9], b"F0F000z0\0");
     Screen::new().draw(&a);

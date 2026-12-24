@@ -574,27 +574,32 @@ impl Screen {
         );
         self.text(42, 14, 1, "In Live, look for this name");
         self.text(42, 15, 1, "in Settings, Link Tempo MIDI.");
-        self.text(3, 18, 4, "Cmd-E        Export for Ableton Live ...");
-        self.text(3, 19, 4, "Shift-Cmd-E  Export one WAV file ...");
+        self.text(42, 17, 1, "Set the same bend range in");
+        self.text(42, 18, 1, "the instrument that plays.");
+        if a.midi_ok && a.settings[8] != 0 {
+            self.text(42, 20, 0, "Port: Impulse Tracker MPE");
+        }
+        self.text(3, 22, 4, "Cmd-E        Export for Ableton Live ...");
+        self.text(3, 23, 4, "Shift-Cmd-E  Export one WAV file ...");
         self.text(
             3,
-            21,
+            25,
             0,
             "The Live export makes a new folder with the full mix, a stem for",
         );
         self.text(
             3,
-            22,
+            26,
             0,
             "each channel, a MIDI file and the samples, all from the same start.",
         );
-        self.text(3, 25, 0, "Filter macros");
-        self.panel(2, 26, 44, MACRO_ROWS + 2, 0);
+        self.text(3, 28, 0, "Zxx macros");
+        self.panel(2, 29, 44, MACRO_ROWS + 2, 0);
         let focus = a.form.focus.and_then(|f| f.checked_sub(MIDI.len()));
         let top = first(focus.unwrap_or(0), MACRO_ROWS, MACROS);
         let all = macros(&a.song);
         for i in top..top + MACRO_ROWS {
-            let y = 27 + i - top;
+            let y = 30 + i - top;
             let text = name(&all[(9 + i) * 32..(10 + i) * 32]);
             let label = if i < 16 {
                 format!("SF{i:X}")
