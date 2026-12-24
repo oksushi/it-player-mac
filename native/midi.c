@@ -7,7 +7,7 @@
 extern void tracker_midi_in(const uint8_t *bytes, size_t length);
 
 static MIDIClientRef client;
-static MIDIEndpointRef source, destination;
+static MIDIEndpointRef source, expressive, destination;
 static MIDIPortRef input;
 static atomic_bool listening;
 
@@ -24,7 +24,7 @@ static void connect_inputs(void) {
     // Connecting the same source twice has no further effect.
     for (ItemCount i = 0; i < MIDIGetNumberOfSources(); i++) {
         MIDIEndpointRef e = MIDIGetSource(i);
-        if (e != source) MIDIPortConnectSource(input, e, NULL);
+        if (e != source && e != expressive) MIDIPortConnectSource(input, e, NULL);
     }
 }
 static void changed(const MIDINotification *message, void *context) {
@@ -44,14 +44,21 @@ bool midi_open(void) {
     connect_inputs();
     return true;
 }
+// A second source for MPE, which needs the channels of a port to itself.
+bool midi_open_mpe(void) {
+    if (!client) return false;
+    return expressive || !MIDISourceCreate(client, CFSTR("Impulse Tracker MPE"), &expressive);
+}
 void midi_listen(bool on) { atomic_store(&listening, on); }
 // `nanos` is on the uptime clock. Zero sends at once.
-void midi_send(const uint8_t *bytes, size_t length, uint64_t nanos) {
+void midi_send(bool mpe, const uint8_t *bytes, size_t length, uint64_t nanos) {
+    MIDIEndpointRef from = mpe ? expressive : source;
+    if (!from) return;
     static mach_timebase_info_data_t base;
     if (!base.denom) mach_timebase_info(&base);
     MIDIPacketList list;
     MIDIPacket *p = MIDIPacketListInit(&list);
     MIDITimeStamp time = nanos ? (MIDITimeStamp)((__uint128_t)nanos * base.denom / base.numer)
                                : mach_absolute_time();
-    if (MIDIPacketListAdd(&list, sizeof list, p, time, length, bytes)) MIDIReceived(source, &list);
+    if (MIDIPacketListAdd(&list, sizeof list, p, time, length, bytes)) MIDIReceived(from, &list);
 }

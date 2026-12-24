@@ -12,7 +12,7 @@ use std::sync::Arc;
 pub const TOP: usize = 13;
 pub const ROWS: usize = 33;
 pub const MACROS: usize = 144;
-pub const MACRO_ROWS: usize = 20;
+pub const MACRO_ROWS: usize = 16;
 /// The first list row on screen, keeping the selection near the middle.
 pub fn first(index: usize, rows: usize, len: usize) -> usize {
     index.saturating_sub(rows / 2).min(len.saturating_sub(rows))
@@ -1295,12 +1295,12 @@ impl App {
                 let to = (first(line, 35, lines.len()) + y - 12).min(lines.len() - 1);
                 self.caret = (lines[to].0 + x.saturating_sub(2)).min(lines[to].1);
             }
-            View::Midi if (27..27 + MACRO_ROWS).contains(&y) => {
+            View::Midi if (30..30 + MACRO_ROWS).contains(&y) => {
                 let at = self.form.focus.unwrap_or(0).saturating_sub(MIDI.len());
                 self.form
-                    .on(MIDI.len() + first(at, MACRO_ROWS, MACROS) + y - 27)
+                    .on(MIDI.len() + first(at, MACRO_ROWS, MACROS) + y - 30)
             }
-            View::Midi if (18..20).contains(&y) => self.command(if y == 18 {
+            View::Midi if (22..24).contains(&y) => self.command(if y == 22 {
                 crate::app::command::EXPORT_LIVE
             } else {
                 crate::app::command::EXPORT_WAV

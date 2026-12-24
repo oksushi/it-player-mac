@@ -24,7 +24,7 @@ The C replay engine is a subset of [upstream revision 4ff2781](https://github.co
 Local changes add a read-only tick position accessor, a tick callback and
 a clean ramp for exported notes in `it2drivers/sb16mmx.c`. They add idle,
 pattern and single-pass playback, free notes and position callbacks in
-`it_music.c`, add one sample slot in `it_structs.h` for notes sent to MIDI,
+`it_music.c`, pass Zxx macros on to MIDI, add one sample slot in `it_structs.h` for notes sent to MIDI,
 and limit `it_d_rm.c` to IT loading. The standalone
 player, upstream audio backends, S3M loader and MMCMP decompressor are
 omitted. This project supplies its own audio bridge.

@@ -154,6 +154,17 @@ pub const MIDI: &[Field] = &[
     f("Send clock", 13, 1, 1, Kind::Flag(1)),
     f("MIDI keyboard in", 14, 2, 1, Kind::Flag(1)),
     f("Follow start/stop", 15, 3, 1, Kind::Flag(1)),
+    f("Pitch bend range", 16, 4, 1, Num(0, 48)),
+    f(
+        "Send volume",
+        17,
+        5,
+        1,
+        Choice(&["Off", "Expression (CC11)", "Volume (CC7)"]),
+    ),
+    f("Send pan, filter", 18, 6, 1, Kind::Flag(1)),
+    f("Send Zxx macros", 19, 7, 1, Kind::Flag(1)),
+    f("MPE for channel", 20, 8, 1, Num(0, 17)),
 ];
 
 const ENGINES: Kind = Choice(&["Minimoog", "FM", "Plucked string", "Drawbar organ"]);
@@ -392,6 +403,7 @@ impl Field {
             Low(0, 64) => pan(v),
             Num(0, 17) => match v {
                 0 => "Off".into(),
+                17 if self.at == 8 => "All".into(),
                 17 => "Mapped".into(),
                 _ => v.to_string(),
             },
@@ -583,7 +595,7 @@ mod tests {
             (VOLUME_ENV, 554),
             (PAN_ENV, 554),
             (PITCH_ENV, 554),
-            (MIDI, 8),
+            (MIDI, crate::midi::DEFAULTS.len()),
             (MINIMOOG, 112),
             (FM, 112),
             (STRING, 112),
