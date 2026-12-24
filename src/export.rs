@@ -3,7 +3,7 @@
 use crate::{
     player::{END, Engine, Event, OFF, ON, ROW, Status},
     sample::{export_wav, wav_header},
-    song::{Song, write_file},
+    song::{Song, temporary, write_file},
 };
 use bytemuck::Zeroable;
 use std::{
@@ -58,19 +58,24 @@ fn render(song: &Song, mask: u64) -> Result<(Vec<i16>, Vec<Event>), &'static str
     Ok((pcm, events))
 }
 
-/// `--render <mask> <file.wav>`: a song on stdin, events on stdout.
+/// `--render <mask> <file.wav>`: a song on stdin, events on stdout. The audio
+/// goes to a temporary file, since a sandboxed process cannot rename it.
 pub fn worker(mask: &str, file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let mut data = vec![];
     std::io::stdin().read_to_end(&mut data)?;
     let song = Song::parse(&data, String::new())?;
+    let mut file = fs::File::create(temporary(file, std::process::id()))?;
+    crate::sandbox::enter()?;
     let (pcm, events) = render(&song, u64::from_str_radix(mask, 16)?)?;
     let mut out = wav_header(RATE, 2, 16, pcm.len() * 2);
     out.extend(pcm.iter().flat_map(|v| v.to_le_bytes()));
-    write_file(file, &out)?;
+    file.write_all(&out)?;
     std::io::stdout().write_all(bytemuck::cast_slice(&events))?;
     Ok(())
 }
-fn spawn(song: &[u8], mask: u64, file: &Path) -> std::io::Result<Child> {
+/// A renderer, and the file it is making
+type Job = (Child, PathBuf);
+fn spawn(song: &[u8], mask: u64, file: &Path) -> std::io::Result<Job> {
     let mut child = Command::new(std::env::current_exe()?)
         .arg("--render")
         .arg(format!("{mask:x}"))
@@ -80,11 +85,13 @@ fn spawn(song: &[u8], mask: u64, file: &Path) -> std::io::Result<Child> {
         .spawn()?;
     // The worker reads everything before it writes, so this cannot deadlock.
     child.stdin.take().unwrap().write_all(song)?;
-    Ok(child)
+    Ok((child, file.into()))
 }
-fn collect(child: Child) -> Result<Vec<Event>, String> {
+fn collect((child, file): Job) -> Result<Vec<Event>, String> {
+    let made = temporary(&file, child.id());
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
+    if !out.status.success() || fs::rename(&made, &file).is_err() {
+        let _ = fs::remove_file(&made);
         return Err("The renderer stopped. Check the order list and disk space.".into());
     }
     Ok(out
@@ -291,7 +298,7 @@ pub fn ableton(
     let jobs = std::thread::available_parallelism()
         .map_or(2, |n| n.get() / 2)
         .clamp(1, 6);
-    let mut running: std::collections::VecDeque<Child> = Default::default();
+    let mut running: std::collections::VecDeque<Job> = Default::default();
     let mut done = 0;
     while !work.is_empty() || !running.is_empty() {
         while running.len() < jobs

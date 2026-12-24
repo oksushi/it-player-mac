@@ -8,5 +8,7 @@ Include the affected commit or version, macOS version, processor, steps
 to reproduce and the impact you observed. Remove personal paths and
 private music from logs or examples. A minimal synthetic example is best.
 
-The player uses a native replay engine. Its worker process runs with your
-permissions and has no security sandbox. Only open modules you trust.
+The app reads modules in Rust. The native replay engine then plays and exports
+them in a separate process, inside a macOS sandbox that blocks the network,
+writing files, starting programs and reading your home folder. A way around
+these limits is a security issue. Prefer modules from sources you trust.
